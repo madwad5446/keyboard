@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mader Keys</string>
+    <string name="subtype_en">English (US)</string>
+    <color name="ic_bg">#0A2351</color>
+</resources>
