@@ -6,6 +6,7 @@ import android.graphics.PointF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
+import android.os.SystemClock
 import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
@@ -656,6 +657,7 @@ class KeyboardUi(private val s: KeysService) {
         var repRun: Runnable? = null
         var downX = 0f
         var downY = 0f
+        var downTime = 0L
     }
 
     private fun baseColor(k: K): Int = when {
@@ -741,10 +743,17 @@ class KeyboardUi(private val s: KeysService) {
                 if (k.kind == Kind.DEL || k.repeat) {
                     s.onKey(k)
                     st.repeated = true
+                    st.downTime = SystemClock.uptimeMillis()
                     val r = object : Runnable {
                         override fun run() {
-                            s.onKey(k)
-                            handler.postDelayed(this, 55)
+                            // Backspace: letter by letter for 5 seconds, then whole words.
+                            if (k.kind == Kind.DEL && SystemClock.uptimeMillis() - st.downTime >= 5000) {
+                                s.deleteWord()
+                                handler.postDelayed(this, 200)
+                            } else {
+                                s.onKey(k)
+                                handler.postDelayed(this, 55)
+                            }
                         }
                     }
                     st.repRun = r

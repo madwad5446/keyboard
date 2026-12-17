@@ -456,6 +456,29 @@ class KeysService : InputMethodService() {
         sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
     }
 
+    /** Held backspace after 5 seconds: remove the whole previous word (and the space before it). */
+    fun deleteWord() {
+        val ic = currentInputConnection ?: return
+        lastWasDelete = true
+        lastSwipe = null
+        undo = null
+        autoSpace = false
+        val sel = ic.getSelectedText(0)
+        if (!sel.isNullOrEmpty()) {
+            ic.commitText("", 1)
+            return
+        }
+        val before = textBefore(100)
+        if (before.isEmpty()) {
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+            return
+        }
+        var i = before.length
+        while (i > 0 && before[i - 1].isWhitespace()) i--
+        while (i > 0 && !before[i - 1].isWhitespace()) i--
+        ic.deleteSurroundingText(maxOf(1, before.length - i), 0)
+    }
+
     private fun onEnter() {
         val ic = currentInputConnection ?: return
         applyAutocorrect(ic)
