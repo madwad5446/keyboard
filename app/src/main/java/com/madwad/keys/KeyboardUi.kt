@@ -392,6 +392,16 @@ class KeyboardUi(private val s: KeysService) {
         }
     }
 
+    fun tapNearestLetter(x: Float, y: Float) {
+        val p = PointF(x, y)
+        val nearest = letterKeys.minByOrNull { (tv, _) ->
+            val c = keyCenter(tv)
+            hypot(c.x - p.x, c.y - p.y)
+        } ?: return
+        s.feedback(nearest.second)
+        s.onKey(nearest.second)
+    }
+
     fun onSwipe(path: List<PointF>) {
         if (path.size < 3) return
         val keys = HashMap<Char, PointF>()

@@ -35,6 +35,8 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
     }
 
     private var pointerId = -1
+    /** True when the finger landed in a gap that no key claimed, so this layout owns it. */
+    private var ownGesture = false
 
     private fun addPoints(e: MotionEvent) {
         val idx = e.findPointerIndex(pointerId)
@@ -46,6 +48,7 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
     private fun startTracking(e: MotionEvent, idx: Int) {
         pts.clear()
         swiping = false
+        ownGesture = false
         val x = e.getX(idx)
         val y = e.getY(idx)
         tracking = ui.swipeActive() && ui.isOnLetter(x, y)
@@ -80,20 +83,44 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
-        if (!swiping) return false
         when (e.actionMasked) {
+            // Only reached when the finger landed between keys (no key took it).
+            MotionEvent.ACTION_DOWN -> {
+                if (!tracking) return false
+                ownGesture = true
+                return true
+            }
             MotionEvent.ACTION_MOVE -> {
+                if (!swiping && !(ownGesture && tracking)) return swiping || ownGesture
                 addPoints(e)
-                rebuildTrail()
-                invalidate()
+                if (!swiping) {
+                    val idx = e.findPointerIndex(pointerId)
+                    if (idx >= 0 && hypot(e.getX(idx) - downX, e.getY(idx) - downY) > ui.swipeThreshold()) {
+                        swiping = true
+                    }
+                }
+                if (swiping) {
+                    rebuildTrail()
+                    invalidate()
+                }
             }
             MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
                 if (e.getPointerId(e.actionIndex) == pointerId) {
-                    val idx = e.actionIndex
-                    pts.add(PointF(e.getX(idx), e.getY(idx)))
-                    val path = ArrayList(pts)
-                    reset()
-                    ui.onSwipe(path)
+                    if (swiping) {
+                        val idx = e.actionIndex
+                        pts.add(PointF(e.getX(idx), e.getY(idx)))
+                        val path = ArrayList(pts)
+                        reset()
+                        ui.onSwipe(path)
+                    } else if (ownGesture && tracking) {
+                        // A tap in the gap between keys types the nearest letter.
+                        val x = downX
+                        val y = downY
+                        reset()
+                        ui.tapNearestLetter(x, y)
+                    } else {
+                        reset()
+                    }
                 } else if (e.actionMasked == MotionEvent.ACTION_UP) {
                     reset()
                 }
@@ -105,6 +132,7 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
 
     private fun reset() {
         swiping = false
+        ownGesture = false
         tracking = false
         pts.clear()
         trail.reset()
