@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.os.Looper
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -264,6 +265,7 @@ class KeyboardUi(private val s: KeysService) {
                 s.prefs.oneHand = if (s.prefs.oneHand == "off") "right" else "off"
                 build()
             },
+            "🌐" to { s.showImePicker() },
             "⚙" to { s.openSettings(false) }
         )
         for ((label, act) in items) {
@@ -658,6 +660,11 @@ class KeyboardUi(private val s: KeysService) {
         var downX = 0f
         var downY = 0f
         var downTime = 0L
+        var cursorMode = false
+        var lastX = 0f
+        var lastY = 0f
+        var anchorX = 0f
+        var anchorY = 0f
     }
 
     private fun baseColor(k: K): Int = when {
@@ -732,6 +739,8 @@ class KeyboardUi(private val s: KeysService) {
     }
 
     private fun onTouch(v: TextView, k: K, e: MotionEvent, bg: GradientDrawable, st: TouchState) {
+        st.lastX = e.x
+        st.lastY = e.y
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 bg.setColor(pressedColor(k))
@@ -761,14 +770,30 @@ class KeyboardUi(private val s: KeysService) {
                 } else if (k.alts.isNotEmpty() || k.kind == Kind.SPACE || k.kind == Kind.SYM) {
                     val r = Runnable {
                         st.long = true
-                        onLong(v, k)
+                        onLong(v, k, st)
                     }
                     st.longRun = r
                     handler.postDelayed(r, 340)
                 }
             }
             MotionEvent.ACTION_MOVE -> {
-                if (st.long && popup != null) {
+                if (st.cursorMode) {
+                    // Space bar trackpad: each step of finger travel moves the cursor one place.
+                    val stepX = avgKeyWidth().coerceAtLeast(dp(20).toFloat()) * 0.45f
+                    val stepY = kh * 0.9f
+                    val sx = ((e.x - st.anchorX) / stepX).toInt()
+                    val sy = ((e.y - st.anchorY) / stepY).toInt()
+                    if (sx != 0) {
+                        s.moveCursor(if (sx > 0) "right" else "left", kotlin.math.abs(sx))
+                        st.anchorX += sx * stepX
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                    if (sy != 0) {
+                        s.moveCursor(if (sy > 0) "down" else "up", kotlin.math.abs(sy))
+                        st.anchorY += sy * stepY
+                        v.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
+                } else if (st.long && popup != null) {
                     movePopup(e.rawX)
                 } else if (!st.long && st.longRun != null &&
                     hypot(e.x - st.downX, e.y - st.downY) > v.width * 0.3f
@@ -781,7 +806,11 @@ class KeyboardUi(private val s: KeysService) {
             MotionEvent.ACTION_UP -> {
                 cancel(st)
                 bg.setColor(baseColor(k))
-                if (st.long) {
+                if (st.cursorMode) {
+                    st.cursorMode = false
+                    v.text = labelFor(k)
+                    v.setTextColor(theme.sub)
+                } else if (st.long) {
                     if (popup != null) {
                         val alt = popupAlts.getOrNull(popupSel)
                         dismissPopup()
@@ -792,6 +821,11 @@ class KeyboardUi(private val s: KeysService) {
                 }
             }
             MotionEvent.ACTION_CANCEL -> {
+                if (st.cursorMode) {
+                    st.cursorMode = false
+                    v.text = labelFor(k)
+                    v.setTextColor(theme.sub)
+                }
                 cancel(st)
                 bg.setColor(baseColor(k))
                 if (st.long) dismissPopup()
@@ -799,10 +833,16 @@ class KeyboardUi(private val s: KeysService) {
         }
     }
 
-    private fun onLong(v: TextView, k: K) {
+    private fun onLong(v: TextView, k: K, st: TouchState) {
         when (k.kind) {
             Kind.SPACE -> {
-                s.showImePicker()
+                // Long-press space: slide to move the cursor.
+                st.cursorMode = true
+                st.anchorX = st.lastX
+                st.anchorY = st.lastY
+                v.text = "◀  move cursor  ▶"
+                v.setTextColor(accent)
+                v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                 return
             }
             Kind.SYM -> {

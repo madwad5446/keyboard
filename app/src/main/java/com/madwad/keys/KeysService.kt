@@ -598,6 +598,12 @@ class KeysService : InputMethodService() {
         lastWasDelete = false
     }
 
+    /** Moves the cursor [times] steps in a direction: "left", "right", "up" or "down". */
+    fun moveCursor(dir: String, times: Int) {
+        repeat(times.coerceAtMost(40)) { cursorAction(dir) }
+        lastSwipe = null
+    }
+
     private fun cursorAction(code: String) {
         val ic = currentInputConnection ?: return
         fun key(kc: Int, extraMeta: Int = 0) {
