@@ -19,6 +19,7 @@ import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import kotlin.math.hypot
 
 enum class Kind { CHAR, SHIFT, DEL, ENTER, SPACE, SYM, SYM2, ABC, EMOJI, ACT }
 enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR }
@@ -361,7 +362,7 @@ class KeyboardUi(private val s: KeysService) {
     private fun avgKeyWidth(): Float =
         if (letterKeys.isEmpty()) 1f else letterKeys.map { it.first.width }.average().toFloat()
 
-    fun swipeThreshold(): Float = avgKeyWidth() * 0.55f
+    fun swipeThreshold(): Float = avgKeyWidth() * 0.45f
 
     fun trailColor(): Int = Color.argb(170, Color.red(accent), Color.green(accent), Color.blue(accent))
 
@@ -370,11 +371,25 @@ class KeyboardUi(private val s: KeysService) {
         return PointF(row.left + tv.left + tv.width / 2f, row.top + tv.top + tv.height / 2f)
     }
 
-    fun isOnLetter(x: Float, y: Float): Boolean = letterKeys.any { (tv, _) ->
-        val row = tv.parent as View
-        val l = row.left + tv.left
-        val t = row.top + tv.top
-        x >= l && x <= l + tv.width && y >= t && y <= t + tv.height
+    fun isOnLetter(x: Float, y: Float): Boolean {
+        // Directly on a non-letter key (shift, delete, number row...): not a swipe start.
+        for (i in 0 until keyArea.childCount) {
+            val row = keyArea.getChildAt(i) as? ViewGroup ?: continue
+            for (j in 0 until row.childCount) {
+                val v = row.getChildAt(j)
+                if (v !is TextView || letterKeys.any { it.first === v }) continue
+                val l = row.left + v.left
+                val t = row.top + v.top
+                if (x >= l && x <= l + v.width && y >= t && y <= t + v.height) return false
+            }
+        }
+        // Otherwise, close enough to a letter (including the gaps between keys) counts.
+        return letterKeys.any { (tv, _) ->
+            val row = tv.parent as View
+            val l = row.left + tv.left - gap * 2
+            val t = row.top + tv.top - gap * 2
+            x >= l && x <= l + tv.width + gap * 4 && y >= t && y <= t + tv.height + gap * 4
+        }
     }
 
     fun onSwipe(path: List<PointF>) {
@@ -629,6 +644,8 @@ class KeyboardUi(private val s: KeysService) {
         var repeated = false
         var longRun: Runnable? = null
         var repRun: Runnable? = null
+        var downX = 0f
+        var downY = 0f
     }
 
     private fun baseColor(k: K): Int = when {
@@ -706,6 +723,8 @@ class KeyboardUi(private val s: KeysService) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 bg.setColor(pressedColor(k))
+                st.downX = e.x
+                st.downY = e.y
                 st.long = false
                 st.repeated = false
                 s.feedback(k)
@@ -729,7 +748,17 @@ class KeyboardUi(private val s: KeysService) {
                     handler.postDelayed(r, 340)
                 }
             }
-            MotionEvent.ACTION_MOVE -> if (st.long && popup != null) movePopup(e.rawX)
+            MotionEvent.ACTION_MOVE -> {
+                if (st.long && popup != null) {
+                    movePopup(e.rawX)
+                } else if (!st.long && st.longRun != null &&
+                    hypot(e.x - st.downX, e.y - st.downY) > v.width * 0.3f
+                ) {
+                    // Finger is moving (likely a swipe): don't open the accent popup.
+                    st.longRun?.let { handler.removeCallbacks(it) }
+                    st.longRun = null
+                }
+            }
             MotionEvent.ACTION_UP -> {
                 cancel(st)
                 bg.setColor(baseColor(k))

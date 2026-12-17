@@ -34,31 +34,46 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
         setWillNotDraw(false)
     }
 
+    private var pointerId = -1
+
     private fun addPoints(e: MotionEvent) {
-        for (h in 0 until e.historySize) pts.add(PointF(e.getHistoricalX(h), e.getHistoricalY(h)))
-        pts.add(PointF(e.x, e.y))
+        val idx = e.findPointerIndex(pointerId)
+        if (idx < 0) return
+        for (h in 0 until e.historySize) pts.add(PointF(e.getHistoricalX(idx, h), e.getHistoricalY(idx, h)))
+        pts.add(PointF(e.getX(idx), e.getY(idx)))
+    }
+
+    private fun startTracking(e: MotionEvent, idx: Int) {
+        pts.clear()
+        swiping = false
+        val x = e.getX(idx)
+        val y = e.getY(idx)
+        tracking = ui.swipeActive() && ui.isOnLetter(x, y)
+        pointerId = e.getPointerId(idx)
+        downX = x
+        downY = y
+        if (tracking) pts.add(PointF(x, y))
     }
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> {
-                pts.clear()
-                swiping = false
-                tracking = ui.swipeActive() && ui.isOnLetter(e.x, e.y)
-                downX = e.x
-                downY = e.y
-                if (tracking) pts.add(PointF(e.x, e.y))
-            }
-            MotionEvent.ACTION_MOVE -> if (tracking && e.pointerCount == 1) {
-                addPoints(e)
-                if (!ui.popupShowing() && hypot(e.x - downX, e.y - downY) > ui.swipeThreshold()) {
-                    swiping = true
-                    rebuildTrail()
-                    invalidate()
-                    return true
+            MotionEvent.ACTION_DOWN -> startTracking(e, 0)
+            // Another thumb touched down while one was still on a key: follow the new finger.
+            MotionEvent.ACTION_POINTER_DOWN -> startTracking(e, e.actionIndex)
+            MotionEvent.ACTION_MOVE -> if (tracking) {
+                val idx = e.findPointerIndex(pointerId)
+                if (idx >= 0) {
+                    addPoints(e)
+                    if (!ui.popupShowing() && hypot(e.getX(idx) - downX, e.getY(idx) - downY) > ui.swipeThreshold()) {
+                        swiping = true
+                        rebuildTrail()
+                        invalidate()
+                        return true
+                    }
                 }
             }
-            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tracking = false
+            MotionEvent.ACTION_POINTER_UP -> if (e.getPointerId(e.actionIndex) == pointerId) tracking = false
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> tracking = false
         }
         return false
     }
@@ -72,11 +87,16 @@ class SwipeLayout(ctx: Context, private val ui: KeyboardUi) : LinearLayout(ctx) 
                 rebuildTrail()
                 invalidate()
             }
-            MotionEvent.ACTION_UP -> {
-                addPoints(e)
-                val path = ArrayList(pts)
-                reset()
-                ui.onSwipe(path)
+            MotionEvent.ACTION_POINTER_UP, MotionEvent.ACTION_UP -> {
+                if (e.getPointerId(e.actionIndex) == pointerId) {
+                    val idx = e.actionIndex
+                    pts.add(PointF(e.getX(idx), e.getY(idx)))
+                    val path = ArrayList(pts)
+                    reset()
+                    ui.onSwipe(path)
+                } else if (e.actionMasked == MotionEvent.ACTION_UP) {
+                    reset()
+                }
             }
             MotionEvent.ACTION_CANCEL -> reset()
         }
