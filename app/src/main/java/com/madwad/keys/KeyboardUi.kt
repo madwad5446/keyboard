@@ -252,10 +252,10 @@ class KeyboardUi(private val s: KeysService) {
 
     private fun tools() {
         val items: List<Pair<String, () -> Unit>> = listOf(
-            "😊" to { setMode(Mode.EMOJI) },
-            "📋" to { s.captureClip(); setMode(Mode.CLIP) },
-            "✎" to { setMode(Mode.CURSOR) },
-            "123" to { setMode(Mode.NUMPAD) },
+            "😊" to { switchMode(Mode.EMOJI) },
+            "📋" to { s.captureClip(); switchMode(Mode.CLIP) },
+            "✎" to { switchMode(Mode.CURSOR) },
+            "123" to { switchMode(Mode.NUMPAD) },
             "✋" to {
                 s.prefs.oneHand = if (s.prefs.oneHand == "off") "right" else "off"
                 build()
@@ -352,7 +352,7 @@ class KeyboardUi(private val s: KeysService) {
 
     // ---------- key area ----------
 
-    fun setMode(m: Mode) {
+    fun switchMode(m: Mode) {
         mode = m
         showTools = false
         renderKeys()

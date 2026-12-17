@@ -312,10 +312,10 @@ class KeysService : InputMethodService() {
             Kind.DEL -> onDelete()
             Kind.ENTER -> onEnter()
             Kind.SHIFT -> onShiftTap()
-            Kind.SYM -> u.setMode(Mode.SYM)
-            Kind.SYM2 -> u.setMode(Mode.SYM2)
-            Kind.ABC -> u.setMode(Mode.LETTERS)
-            Kind.EMOJI -> u.setMode(Mode.EMOJI)
+            Kind.SYM -> u.switchMode(Mode.SYM)
+            Kind.SYM2 -> u.switchMode(Mode.SYM2)
+            Kind.ABC -> u.switchMode(Mode.LETTERS)
+            Kind.EMOJI -> u.switchMode(Mode.EMOJI)
             Kind.ACT -> cursorAction(k.code)
         }
     }
