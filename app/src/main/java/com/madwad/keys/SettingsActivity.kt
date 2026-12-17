@@ -171,11 +171,12 @@ class SettingsActivity : Activity() {
         section("Typing")
         toggle("Word suggestions", prefs.suggestions) { prefs.suggestions = it }
         toggle("Autocorrect", prefs.autocorrect) { prefs.autocorrect = it }
+        toggle("Swipe typing", prefs.swipe) { prefs.swipe = it }
         toggle("Phrase row above the keys", prefs.snippetRow) { prefs.snippetRow = it }
         toggle("Learn my phrases and words", prefs.learn) { prefs.learn = it }
         toggle("Vibrate on keypress", prefs.vibrate) { prefs.vibrate = it }
         toggle("Sound on keypress", prefs.sound) { prefs.sound = it }
-        note("Tip: long-press a key for accents and symbols, double-tap space for a period, double-tap ⇧ for caps lock, long-press space to switch keyboards. Backspace right after an autocorrect puts your word back.")
+        note("Swipe across the letters to type a word; tap a suggestion to swap it, or backspace to remove the whole word. Tip: long-press a key for accents and symbols, double-tap space for a period, double-tap ⇧ for caps lock, long-press space to switch keyboards. Backspace right after an autocorrect puts your word back.")
 
         section("My phrases")
         note("Pinned phrases always show in the phrase row. Anything you type twice or more is learned on its own. Long-press a phrase in the row to pin or unpin it.")

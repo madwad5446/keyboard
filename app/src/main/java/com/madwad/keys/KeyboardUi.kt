@@ -2,6 +2,7 @@ package com.madwad.keys
 
 import android.content.Context
 import android.graphics.Color
+import android.graphics.PointF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Handler
@@ -108,7 +109,7 @@ class KeyboardUi(private val s: KeysService) {
     private val snippetScroll = HorizontalScrollView(ctx)
     private val snippetRow = LinearLayout(ctx)
     private val body = LinearLayout(ctx)
-    private val keyArea = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+    private val keyArea = SwipeLayout(ctx, this)
 
     var mode = Mode.LETTERS
     var showTools = false
@@ -348,6 +349,38 @@ class KeyboardUi(private val s: KeysService) {
             params.setMargins(dp(3), dp(4), dp(3), dp(4))
             snippetRow.addView(chip, params)
         }
+    }
+
+    // ---------- swipe typing ----------
+
+    fun swipeActive(): Boolean = mode == Mode.LETTERS && s.prefs.swipe && s.swipeAllowed
+
+    fun popupShowing(): Boolean = popup != null
+
+    private fun avgKeyWidth(): Float =
+        if (letterKeys.isEmpty()) 1f else letterKeys.map { it.first.width }.average().toFloat()
+
+    fun swipeThreshold(): Float = avgKeyWidth() * 0.55f
+
+    fun trailColor(): Int = Color.argb(170, Color.red(accent), Color.green(accent), Color.blue(accent))
+
+    private fun keyCenter(tv: View): PointF {
+        val row = tv.parent as View
+        return PointF(row.left + tv.left + tv.width / 2f, row.top + tv.top + tv.height / 2f)
+    }
+
+    fun isOnLetter(x: Float, y: Float): Boolean = letterKeys.any { (tv, _) ->
+        val row = tv.parent as View
+        val l = row.left + tv.left
+        val t = row.top + tv.top
+        x >= l && x <= l + tv.width && y >= t && y <= t + tv.height
+    }
+
+    fun onSwipe(path: List<PointF>) {
+        if (path.size < 3) return
+        val keys = HashMap<Char, PointF>()
+        for ((tv, k) in letterKeys) keys[k.code[0].lowercaseChar()] = keyCenter(tv)
+        s.onSwipe(path, keys, avgKeyWidth())
     }
 
     // ---------- key area ----------

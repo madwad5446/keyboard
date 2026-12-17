@@ -31,6 +31,27 @@ class Dictionary(context: Context) {
         sorted = list.toTypedArray()
     }
 
+    /** A swipe candidate: the letters you swipe through, the word to insert, and its score. */
+    class SwipeWord(val letters: String, val word: String, val score: Int)
+
+    private var swipeIndex: Map<Char, List<SwipeWord>>? = null
+
+    /** Words (2+ letters) whose swiped letters start with [c]. "don't" is swiped as "dont". */
+    @Synchronized
+    fun swipeWords(c: Char): List<SwipeWord> {
+        val idx = swipeIndex ?: run {
+            val m = HashMap<Char, ArrayList<SwipeWord>>()
+            for (w in sorted) {
+                val letters = w.replace("'", "")
+                if (letters.length < 2 || !letters.all { it in 'a'..'z' }) continue
+                m.getOrPut(letters[0]) { ArrayList() }.add(SwipeWord(letters, w, freq[w] ?: 0))
+            }
+            swipeIndex = m
+            m
+        }
+        return idx[c] ?: emptyList()
+    }
+
     fun contains(word: String): Boolean = freq.containsKey(word.lowercase())
 
     fun score(word: String): Int = freq[word.lowercase()] ?: 0

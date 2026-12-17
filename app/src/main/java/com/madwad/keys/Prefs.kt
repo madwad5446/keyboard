@@ -64,6 +64,9 @@ class Prefs(ctx: Context) {
     var snippetRow: Boolean
         get() = b("snippetRow", true)
         set(v) = setB("snippetRow", v)
+    var swipe: Boolean
+        get() = b("swipe", true)
+        set(v) = setB("swipe", v)
     var learn: Boolean
         get() = b("learn", true)
         set(v) = setB("learn", v)

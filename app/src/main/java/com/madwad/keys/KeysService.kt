@@ -5,6 +5,7 @@ import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.PointF
 import android.inputmethodservice.InputMethodService
 import android.media.AudioManager
 import android.os.Build
@@ -34,6 +35,7 @@ object ST {
     const val TYPED = 1
     const val NEXT = 2
     const val PHRASE = 3
+    const val SWIPE = 4
 }
 
 data class Sugg(val text: String, val label: String, val type: Int, val bold: Boolean = false)
@@ -60,6 +62,9 @@ class KeysService : InputMethodService() {
     private var learnAllowed = false
     private var suggestAllowed = false
     private var correctAllowed = false
+    var swipeAllowed = false
+    private var lastSwipe: String? = null
+    private var swipeAlts: List<String> = emptyList()
 
     private var recognizer: SpeechRecognizer? = null
     private var vibrator: Vibrator? = null
@@ -127,6 +132,7 @@ class KeysService : InputMethodService() {
                 v != InputType.TYPE_TEXT_VARIATION_PERSON_NAME &&
                 v != InputType.TYPE_TEXT_VARIATION_FILTER
         learnAllowed = isText && !password && !noLearn && prefs.learn && field == Field.TEXT
+        swipeAllowed = isText && !password
 
         if (!restarting) {
             shift = Shift.OFF
@@ -135,6 +141,7 @@ class KeysService : InputMethodService() {
             lastSeen = ""
             lastLearned = ""
             selecting = false
+            lastSwipe = null
             rejected.clear()
         }
         val u = ui ?: return
@@ -268,6 +275,13 @@ class KeysService : InputMethodService() {
 
     private fun computeSuggestions(before: String): List<Sugg> {
         val out = ArrayList<Sugg>()
+        val sw = lastSwipe
+        if (sw != null) {
+            if (before.endsWith(sw) && swipeAlts.size > 1) {
+                return swipeAlts.filter { it != sw }.take(3).map { Sugg(it, it, ST.SWIPE) }
+            }
+            if (!before.endsWith(sw)) lastSwipe = null
+        }
         PhraseMemory.completion(sentenceSoFar(before))?.let { rest ->
             val shown = rest.trim().let { if (it.length > 32) it.take(31) + "…" else it }
             out.add(Sugg(rest, "✦ $shown", ST.PHRASE))
@@ -302,7 +316,10 @@ class KeysService : InputMethodService() {
 
     fun onKey(k: K) {
         val u = ui ?: return
-        if (k.kind != Kind.DEL) lastWasDelete = false
+        if (k.kind != Kind.DEL) {
+            lastWasDelete = false
+            if (k.kind != Kind.SHIFT) lastSwipe = null
+        }
         when (k.kind) {
             Kind.CHAR -> {
                 val t = if (shift != Shift.OFF && k.code.length == 1 && k.code[0].isLetter()) k.code.uppercase() else k.code
@@ -383,6 +400,14 @@ class KeysService : InputMethodService() {
             ic.commitText("", 1)
             return
         }
+        val sw = lastSwipe
+        lastSwipe = null
+        if (sw != null && textBefore(sw.length) == sw) {
+            ic.deleteSurroundingText(sw.length, 0)
+            autoSpace = false
+            undo = null
+            return
+        }
         val u = undo
         if (u != null) {
             undo = null
@@ -446,6 +471,18 @@ class KeysService : InputMethodService() {
 
     fun pickSuggestion(sg: Sugg) {
         val ic = currentInputConnection ?: return
+        if (sg.type == ST.SWIPE) {
+            val sw = lastSwipe
+            if (sw != null && textBefore(sw.length) == sw) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(sw.length, 0)
+                ic.commitText(sg.text, 1)
+                ic.endBatchEdit()
+                lastSwipe = sg.text
+            }
+            return
+        }
+        lastSwipe = null
         when (sg.type) {
             ST.PHRASE -> {
                 ic.commitText(sg.text, 1)
@@ -477,6 +514,7 @@ class KeysService : InputMethodService() {
     }
 
     fun insertSnippet(text: String) {
+        lastSwipe = null
         val ic = currentInputConnection ?: return
         val b = textBefore(1)
         val pre = if (b.isNotEmpty() && !b.last().isWhitespace()) " " else ""
@@ -491,6 +529,7 @@ class KeysService : InputMethodService() {
     }
 
     fun commitEmoji(e: String) {
+        lastSwipe = null
         currentInputConnection?.commitText(e, 1)
         prefs.addRecentEmoji(e)
         autoSpace = false
@@ -499,6 +538,7 @@ class KeysService : InputMethodService() {
     }
 
     fun pasteText(t: String) {
+        lastSwipe = null
         currentInputConnection?.commitText(t, 1)
         autoSpace = false
         lastWasDelete = false
@@ -541,6 +581,35 @@ class KeysService : InputMethodService() {
         }
         autoSpace = false
         undo = null
+    }
+
+    // ---------- swipe typing ----------
+
+    private fun swipeCase(w: String): String = when (shift) {
+        Shift.CAPS -> fixI(w).uppercase()
+        Shift.ON -> fixI(w).replaceFirstChar { it.uppercase() }
+        Shift.OFF -> fixI(w)
+    }
+
+    fun onSwipe(path: List<PointF>, keys: Map<Char, PointF>, keyW: Float) {
+        val d = dict ?: return
+        val words = SwipeDecoder.decode(path, keys, keyW, d)
+        if (words.isEmpty()) return
+        val ic = currentInputConnection ?: return
+        val cased = words.map { swipeCase(it) }
+        val best = cased[0]
+        val b = textBefore(1)
+        val pre = if (b.isNotEmpty() && !b.last().isWhitespace() && b.last() !in "([{\"'“‘/@#-") " " else ""
+        ic.commitText(pre + best, 1)
+        lastSwipe = best
+        swipeAlts = cased
+        autoSpace = false
+        undo = null
+        lastWasDelete = false
+        if (shift == Shift.ON) {
+            shift = Shift.OFF
+            ui?.updateShift()
+        }
     }
 
     // ---------- feedback ----------
@@ -654,6 +723,7 @@ class KeysService : InputMethodService() {
     }
 
     private fun commitVoice(text: String) {
+        lastSwipe = null
         val ic = currentInputConnection ?: return
         var t = text.trim()
         if (t.isEmpty()) return

@@ -131,6 +131,12 @@ object PhraseMemory {
         words.entries.filter { it.value >= 3 && it.key.length > prefix.length && it.key.startsWith(prefix) }
             .sortedByDescending { it.value }.take(n).map { it.key }
 
+    /** Your own words (typed at least twice) starting with [c], for swipe matching. */
+    @Synchronized
+    fun userWordsStarting(c: Char): List<String> =
+        words.entries.filter { it.value >= 2 && it.key.length >= 2 && it.key[0] == c && it.key.all { ch -> ch in 'a'..'z' } }
+            .map { it.key }
+
     @Synchronized
     fun nextWords(prev: String, n: Int): List<String> =
         bigrams[prev]?.entries?.filter { it.value >= 2 }?.sortedByDescending { it.value }?.take(n)?.map { it.key }
