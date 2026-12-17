@@ -7,6 +7,7 @@ class Dictionary(context: Context) {
     private val freq = HashMap<String, Int>(60000)
     private val sorted: Array<String>
     private val noApostrophe = HashMap<String, String>()
+    private val nextIndex = HashMap<String, List<String>>()
 
     init {
         val list = ArrayList<String>(45000)
@@ -29,7 +30,19 @@ class Dictionary(context: Context) {
         }
         list.sort()
         sorted = list.toTypedArray()
+        try {
+            context.assets.open("bigrams.txt").bufferedReader().useLines { lines ->
+                lines.forEach { line ->
+                    val parts = line.split(' ')
+                    if (parts.size > 1) nextIndex[parts[0]] = parts.drop(1).map { it.substringBefore(':') }
+                }
+            }
+        } catch (e: Exception) {
+        }
     }
+
+    /** Words that commonly follow [prev] in everyday English, most common first. */
+    fun commonNext(prev: String): List<String> = nextIndex[prev] ?: emptyList()
 
     /** A swipe candidate: the letters you swipe through, the word to insert, and its score. */
     class SwipeWord(val letters: String, val word: String, val score: Int)

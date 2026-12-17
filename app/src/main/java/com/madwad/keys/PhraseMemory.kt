@@ -86,12 +86,6 @@ object PhraseMemory {
     fun learnSentence(raw: String) {
         val s = norm(raw)
         if (s.isEmpty()) return
-        val toks = tokenRe.findAll(s.lowercase()).map { it.value.trim('\'') }.filter { it.isNotEmpty() }.toList()
-        for (t in toks) words[t] = (words[t] ?: 0) + 1
-        for (i in 0 until toks.size - 1) {
-            val m = bigrams.getOrPut(toks[i]) { HashMap() }
-            m[toks[i + 1]] = (m[toks[i + 1]] ?: 0) + 1
-        }
         val wc = s.split(' ').size
         if (wc in 2..20 && s.length <= 160 && !longNumber.containsMatchIn(s) && !s.contains("http")) {
             val k = key(s)
@@ -112,9 +106,29 @@ object PhraseMemory {
         if (words.size > 6000) {
             words.entries.sortedBy { it.value }.take(words.size - 5000).forEach { words.remove(it.key) }
         }
-        if (bigrams.size > 4000) {
-            bigrams.entries.sortedBy { it.value.values.sum() }.take(bigrams.size - 3500).forEach { bigrams.remove(it.key) }
+        if (bigrams.size > 12000) {
+            bigrams.entries.sortedBy { it.value.values.sum() }.take(bigrams.size - 10000).forEach { bigrams.remove(it.key) }
         }
+    }
+
+    /**
+     * Records a finished word [w] and what came before it: [p1] is the previous
+     * word ("^" at the start of a sentence), [p2] the one before that.
+     */
+    @Synchronized
+    fun learnWord(p2: String?, p1: String?, w: String) {
+        if (w.isEmpty()) return
+        words[w] = (words[w] ?: 0) + 1
+        if (p1 != null) {
+            val m = bigrams.getOrPut(p1) { HashMap() }
+            m[w] = (m[w] ?: 0) + 1
+            if (p2 != null) {
+                val m3 = bigrams.getOrPut("$p2 $p1") { HashMap() }
+                m3[w] = (m3[w] ?: 0) + 1
+            }
+        }
+        trim()
+        dirty = true
     }
 
     @Synchronized
@@ -137,10 +151,16 @@ object PhraseMemory {
         words.entries.filter { it.value >= 2 && it.key.length >= 2 && it.key[0] == c && it.key.all { ch -> ch in 'a'..'z' } }
             .map { it.key }
 
+    /** What you usually type after [p2] [p1]: two-word context first, then one-word. */
     @Synchronized
-    fun nextWords(prev: String, n: Int): List<String> =
-        bigrams[prev]?.entries?.filter { it.value >= 2 }?.sortedByDescending { it.value }?.take(n)?.map { it.key }
-            ?: emptyList()
+    fun nextWords(p2: String?, p1: String, n: Int): List<String> {
+        val out = LinkedHashSet<String>()
+        if (p2 != null) {
+            bigrams["$p2 $p1"]?.entries?.sortedByDescending { it.value }?.forEach { out.add(it.key) }
+        }
+        bigrams[p1]?.entries?.sortedByDescending { it.value }?.forEach { out.add(it.key) }
+        return out.take(n)
+    }
 
     /** Pinned phrases first, then phrases typed at least twice, most used first. */
     @Synchronized

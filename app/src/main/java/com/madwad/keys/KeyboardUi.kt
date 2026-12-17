@@ -161,9 +161,6 @@ class KeyboardUi(private val s: KeysService) {
         root.setBackgroundColor(theme.bg)
         root.setPadding(0, dp(2), 0, dp(6))
 
-        buildStrip()
-        root.addView(strip, lp(match, dp(42)))
-
         if (s.prefs.snippetRow) {
             snippetScroll.removeAllViews()
             snippetScroll.isHorizontalScrollBarEnabled = false
@@ -174,6 +171,10 @@ class KeyboardUi(private val s: KeysService) {
             root.addView(snippetScroll, lp(match, dp(38)))
             refreshSnippets()
         }
+
+        // Suggestions and next-word predictions sit directly above the number row.
+        buildStrip()
+        root.addView(strip, lp(match, dp(42)))
 
         body.removeAllViews()
         body.orientation = LinearLayout.HORIZONTAL

@@ -72,7 +72,7 @@ class KeysService : InputMethodService() {
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
 
     private val wordAtEnd = Regex("[A-Za-z']+$")
-    private val prevWord = Regex("([A-Za-z']+) +$")
+    private val tokenRe = Regex("[A-Za-z]+(?:'[A-Za-z]+)?")
 
     override fun onCreate() {
         super.onCreate()
@@ -212,6 +212,29 @@ class KeysService : InputMethodService() {
         ui?.refreshSnippets()
     }
 
+    /** Lowercase words of the current sentence, starting with "^" for "sentence start". */
+    private fun contextTokens(before: String): List<String> =
+        listOf("^") + tokenRe.findAll(sentenceSoFar(before)).map { it.value.lowercase() }.toList()
+
+    /** Learns the word that ends [b] along with the one or two words before it. */
+    private fun learnFinished(b: String) {
+        if (!learnAllowed || b.isEmpty() || !b.last().isLetter()) return
+        val t = contextTokens(b)
+        if (t.size < 2) return
+        PhraseMemory.learnWord(t.getOrNull(t.size - 3), t[t.size - 2], t.last())
+    }
+
+    /** Likely next words after [before]: your own habits first, then common English. */
+    private fun predictions(before: String, n: Int): List<String> {
+        val t = contextTokens(before)
+        val p1 = t.last()
+        val p2 = t.getOrNull(t.size - 2)
+        val out = LinkedHashSet<String>()
+        out.addAll(PhraseMemory.nextWords(p2, p1, n))
+        if (p1 != "^") dict?.commonNext(p1)?.let { out.addAll(it) }
+        return out.take(n)
+    }
+
     private fun fixI(w: String) = if (w == "i" || w.startsWith("i'")) "I" + w.substring(1) else w
 
     private fun matchCase(typed: String, sug: String): String {
@@ -294,6 +317,10 @@ class KeysService : InputMethodService() {
             val known = d.contains(lw) || PhraseMemory.isUserWord(lw)
             val cands = LinkedHashSet<String>()
             if (auto != null) cands.add(auto)
+            predictions(before.dropLast(word.length), 20)
+                .filter { it.length > lw.length && it.startsWith(lw) }
+                .take(2)
+                .forEach { cands.add(matchCase(word, it)) }
             PhraseMemory.userCompletions(lw, 2).forEach { cands.add(matchCase(word, it)) }
             d.completions(lw, 6).forEach { cands.add(matchCase(word, it)) }
             if (!known) d.corrections(lw, 3).forEach { cands.add(matchCase(word, it)) }
@@ -301,12 +328,13 @@ class KeysService : InputMethodService() {
             val maxWords = if (out.isEmpty()) 2 else 1
             out.add(Sugg(word, if (known) word else "\"$word\"", ST.TYPED, bold = auto == null && known))
             cands.take(maxWords).forEach { out.add(Sugg(it, it, ST.WORD, bold = it == auto)) }
-        } else if (word.isEmpty()) {
-            val m = prevWord.find(before)
-            if (m != null) {
-                PhraseMemory.nextWords(m.groupValues[1].lowercase(), 3).forEach {
-                    out.add(Sugg(fixI(it), fixI(it), ST.NEXT))
-                }
+        } else if (word.isEmpty() && (before.isEmpty() || before.last().isWhitespace())) {
+            val ei = currentInputEditorInfo
+            val caps = ei != null && ei.inputType != 0 &&
+                    (currentInputConnection?.getCursorCapsMode(ei.inputType) ?: 0) != 0
+            for (p in predictions(before, 3 - out.size)) {
+                val w = if (caps) fixI(p).replaceFirstChar { it.uppercase() } else fixI(p)
+                out.add(Sugg(w, w, ST.NEXT))
             }
         }
         return out.take(3)
@@ -372,6 +400,7 @@ class KeysService : InputMethodService() {
         }
         ic.beginBatchEdit()
         val corrected = applyAutocorrect(ic)
+        learnFinished(textBefore(200))
         var committed = sep
         if (sep != " " && autoSpace && textBefore(1) == " ") {
             ic.deleteSurroundingText(1, 0)
@@ -430,6 +459,7 @@ class KeysService : InputMethodService() {
     private fun onEnter() {
         val ic = currentInputConnection ?: return
         applyAutocorrect(ic)
+        learnFinished(textBefore(200))
         learn(lastSentence(textBefore(600)))
         autoSpace = false
         undo = null
@@ -507,6 +537,7 @@ class KeysService : InputMethodService() {
         }
         undo = null
         lastWasDelete = false
+        if (sg.type != ST.PHRASE) learnFinished(textBefore(200).trimEnd(' '))
         if (shift == Shift.ON) {
             shift = Shift.OFF
             ui?.updateShift()
@@ -591,9 +622,25 @@ class KeysService : InputMethodService() {
         Shift.OFF -> fixI(w)
     }
 
+    @Volatile private var swipeSeq = 0
+
     fun onSwipe(path: List<PointF>, keys: Map<Char, PointF>, keyW: Float) {
         val d = dict ?: return
-        val words = SwipeDecoder.decode(path, keys, keyW, d)
+        // A previous swiped word is now final: learn it before moving on.
+        val sw = lastSwipe
+        val before = textBefore(200)
+        if (sw != null && before.endsWith(sw)) learnFinished(before)
+        val ctxBefore = if (before.isNotEmpty() && !before.last().isWhitespace()) "$before " else before
+        val context = HashMap<String, Float>()
+        predictions(ctxBefore, 12).forEachIndexed { i, w -> context[w] = 0.45f - i * 0.025f }
+        val seq = ++swipeSeq
+        Thread {
+            val words = SwipeDecoder.decode(path, keys, keyW, d, context)
+            handler.post { if (seq == swipeSeq) commitSwipe(words) }
+        }.start()
+    }
+
+    private fun commitSwipe(words: List<String>) {
         if (words.isEmpty()) return
         val ic = currentInputConnection ?: return
         val cased = words.map { swipeCase(it) }
