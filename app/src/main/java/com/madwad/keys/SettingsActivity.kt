@@ -170,7 +170,7 @@ class SettingsActivity : Activity() {
 
         section("Typing")
         toggle("Word suggestions", prefs.suggestions) { prefs.suggestions = it }
-        toggle("Autocorrect", prefs.autocorrect) { prefs.autocorrect = it }
+        toggle("Autocorrect (uses the whole sentence)", prefs.autocorrect) { prefs.autocorrect = it }
         toggle("Swipe typing", prefs.swipe) { prefs.swipe = it }
         toggle("Phrase row above the keys", prefs.snippetRow) { prefs.snippetRow = it }
         toggle("Learn my phrases and words", prefs.learn) { prefs.learn = it }

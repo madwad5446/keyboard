@@ -36,6 +36,7 @@ object ST {
     const val NEXT = 2
     const val PHRASE = 3
     const val SWIPE = 4
+    const val UNDOFIX = 5
 }
 
 data class Sugg(val text: String, val label: String, val type: Int, val bold: Boolean = false)
@@ -65,6 +66,9 @@ class KeysService : InputMethodService() {
     var swipeAllowed = false
     private var lastSwipe: String? = null
     private var swipeAlts: List<String> = emptyList()
+    /** Last sentence-context fix: original text, the fixed text now in the field. */
+    private var lastFix: Pair<String, String>? = null
+    private val rejectedFixes = HashSet<String>()
 
     private var recognizer: SpeechRecognizer? = null
     private var vibrator: Vibrator? = null
@@ -216,6 +220,35 @@ class KeysService : InputMethodService() {
     private fun contextTokens(before: String): List<String> =
         listOf("^") + tokenRe.findAll(sentenceSoFar(before)).map { it.value.lowercase() }.toList()
 
+    /**
+     * Looks at the word before the one just finished: if a sound-alike fits the
+     * sentence much better (their/there, to/too, then/than...), swaps it in.
+     * Returns the fix as (original tail, fixed tail) or null.
+     */
+    private fun contextFix(ic: InputConnection): Pair<String, String>? {
+        if (!correctAllowed) return null
+        val d = dict ?: return null
+        val b = textBefore(200)
+        if (b.isEmpty() || !b.last().isLetter()) return null
+        val sentenceStart = b.indexOfLast { it == '.' || it == '!' || it == '?' || it == '\n' } + 1
+        val ms = tokenRe.findAll(b, sentenceStart).toList()
+        if (ms.size < 2) return null
+        val next = ms[ms.size - 1]
+        val target = ms[ms.size - 2]
+        if (next.range.last != b.length - 1) return null
+        if (b.substring(target.range.last + 1, next.range.first).any { !it.isWhitespace() }) return null
+        val prev = ms.getOrNull(ms.size - 3)?.value?.lowercase()
+        val word = target.value
+        val key = word.lowercase() + "|" + next.value.lowercase()
+        if (key in rejectedFixes || (word.lowercase() + "|*") in rejectedFixes) return null
+        val fix = d.confusableFix(prev, word.lowercase(), next.value.lowercase()) ?: return null
+        val tail = b.substring(target.range.first)
+        val newTail = matchCase(word, fix) + b.substring(target.range.last + 1)
+        ic.deleteSurroundingText(tail.length, 0)
+        ic.commitText(newTail, 1)
+        return tail to newTail
+    }
+
     /** Learns the word that ends [b] along with the one or two words before it. */
     private fun learnFinished(b: String) {
         if (!learnAllowed || b.isEmpty() || !b.last().isLetter()) return
@@ -246,7 +279,34 @@ class KeysService : InputMethodService() {
         }
     }
 
-    private fun autocorrectFor(w: String): String? {
+    private val qwertyPos: Map<Char, Pair<Float, Float>> = HashMap<Char, Pair<Float, Float>>().apply {
+        listOf("qwertyuiop", "asdfghjkl", "zxcvbnm").forEachIndexed { r, row ->
+            row.forEachIndexed { i, c -> put(c, (i + r * 0.5f) to r.toFloat()) }
+        }
+    }
+
+    /** True when [a] and [b] are neighbors on the keyboard (an easy slip of the thumb). */
+    private fun adjacent(a: Char, b: Char): Boolean {
+        val pa = qwertyPos[a] ?: return false
+        val pb = qwertyPos[b] ?: return false
+        return kotlin.math.hypot(pa.first - pb.first, pa.second - pb.second) < 1.3f
+    }
+
+    /** Small extra cost for typo fixes that aren't a neighboring-key slip or swapped letters. */
+    private fun editCost(typed: String, cand: String): Float {
+        if (typed.length == cand.length) {
+            val diffs = typed.indices.filter { typed[it] != cand[it] }
+            if (diffs.size == 1) return if (adjacent(typed[diffs[0]], cand[diffs[0]])) 0f else 0.45f
+            if (diffs.size == 2 && diffs[1] == diffs[0] + 1) return 0.1f // swapped letters
+        }
+        return 0.3f
+    }
+
+    /**
+     * The fix for a misspelled [w], chosen using how common each candidate is,
+     * how well it follows the previous words [prev2] [prev1], and how easy the slip was.
+     */
+    private fun autocorrectFor(w: String, prev1: String? = null, prev2: String? = null): String? {
         val d = dict ?: return null
         val lw = w.lowercase()
         if (lw == "i" || lw.startsWith("i'")) {
@@ -255,17 +315,39 @@ class KeysService : InputMethodService() {
         }
         if (lw in rejected || d.contains(lw) || PhraseMemory.isUserWord(lw)) return null
         if (w.length > 1 && w.drop(1).any { it.isUpperCase() }) return null
-        val best = d.corrections(lw, 1).firstOrNull() ?: return null
-        val apostropheFix = best.replace("'", "") == lw
-        if (!apostropheFix && (lw.length < 3 || d.score(best) < 300)) return null
-        return matchCase(w, best)
+        val mine = if (prev1 != null) PhraseMemory.nextWords(prev2, prev1, 30).toSet() else emptySet()
+        var best: String? = null
+        var bestScore = -1e9f
+        var bestFreq = 0
+        for ((c, f) in d.correctionCandidates(lw, 12)) {
+            var sc = f / 100f - editCost(lw, c)
+            if (prev1 != null && prev1 != "^") sc += kotlin.math.ln(1f + d.pairCount(prev1, c)) * 0.35f
+            if (c in mine) sc += 0.8f
+            if (sc > bestScore) {
+                best = c
+                bestScore = sc
+                bestFreq = f
+            }
+        }
+        val b = best ?: return null
+        val apostropheFix = b.replace("'", "") == lw
+        if (!apostropheFix && (lw.length < 3 || bestFreq < 300)) return null
+        return matchCase(w, b)
+    }
+
+    /** The previous one or two words (lowercase) before the word that ends [before]. */
+    private fun prevWords(before: String, word: String): Pair<String?, String?> {
+        val t = contextTokens(before.dropLast(word.length))
+        return t.lastOrNull() to t.getOrNull(t.size - 2)
     }
 
     private fun applyAutocorrect(ic: InputConnection): Pair<String, String>? {
         if (!correctAllowed) return null
         val w = currentWord()
         if (w.isEmpty()) return null
-        val fix = autocorrectFor(w) ?: return null
+        val b = textBefore(200)
+        val (p1, p2) = prevWords(b, w)
+        val fix = autocorrectFor(w, p1, p2) ?: return null
         if (fix == w) return null
         ic.deleteSurroundingText(w.length, 0)
         ic.commitText(fix, 1)
@@ -298,6 +380,15 @@ class KeysService : InputMethodService() {
 
     private fun computeSuggestions(before: String): List<Sugg> {
         val out = ArrayList<Sugg>()
+        val lf = lastFix
+        if (lf != null) {
+            if (before.endsWith(lf.second)) {
+                val origWord = tokenRe.find(lf.first)?.value ?: ""
+                out.add(Sugg(lf.first, "↩ $origWord", ST.UNDOFIX))
+            } else {
+                lastFix = null
+            }
+        }
         val sw = lastSwipe
         if (sw != null) {
             if (before.endsWith(sw) && swipeAlts.size > 1) {
@@ -313,7 +404,8 @@ class KeysService : InputMethodService() {
         val d = dict
         if (word.isNotEmpty() && d != null) {
             val lw = word.lowercase()
-            val auto = if (correctAllowed) autocorrectFor(word) else null
+            val (p1, p2) = prevWords(before, word)
+            val auto = if (correctAllowed) autocorrectFor(word, p1, p2) else null
             val known = d.contains(lw) || PhraseMemory.isUserWord(lw)
             val cands = LinkedHashSet<String>()
             if (auto != null) cands.add(auto)
@@ -400,6 +492,7 @@ class KeysService : InputMethodService() {
         }
         ic.beginBatchEdit()
         val corrected = applyAutocorrect(ic)
+        val fixed = contextFix(ic)
         learnFinished(textBefore(200))
         var committed = sep
         if (sep != " " && autoSpace && textBefore(1) == " ") {
@@ -413,6 +506,7 @@ class KeysService : InputMethodService() {
         }
         ic.endBatchEdit()
         undo = corrected?.let { Triple(it.first, it.second, committed) }
+        lastFix = fixed?.let { (orig, now) -> (orig + committed) to (now + committed) }
         if (sep == " ") lastSpaceTime = now
         if (shift == Shift.ON && sep != " ") {
             shift = Shift.OFF
@@ -482,6 +576,7 @@ class KeysService : InputMethodService() {
     private fun onEnter() {
         val ic = currentInputConnection ?: return
         applyAutocorrect(ic)
+        contextFix(ic)
         learnFinished(textBefore(200))
         learn(lastSentence(textBefore(600)))
         autoSpace = false
@@ -524,6 +619,20 @@ class KeysService : InputMethodService() {
 
     fun pickSuggestion(sg: Sugg) {
         val ic = currentInputConnection ?: return
+        if (sg.type == ST.UNDOFIX) {
+            val lf = lastFix
+            lastFix = null
+            if (lf != null && textBefore(lf.second.length) == lf.second) {
+                ic.beginBatchEdit()
+                ic.deleteSurroundingText(lf.second.length, 0)
+                ic.commitText(lf.first, 1)
+                ic.endBatchEdit()
+                val ws = tokenRe.findAll(lf.first.lowercase()).map { it.value }.toList()
+                if (ws.size >= 2) rejectedFixes.add(ws[0] + "|" + ws[1])
+                if (ws.isNotEmpty()) rejectedFixes.add(ws[0] + "|*")
+            }
+            return
+        }
         if (sg.type == ST.SWIPE) {
             val sw = lastSwipe
             if (sw != null && textBefore(sw.length) == sw) {
@@ -658,7 +767,10 @@ class KeysService : InputMethodService() {
         // A previous swiped word is now final: learn it before moving on.
         val sw = lastSwipe
         val before = textBefore(200)
-        if (sw != null && before.endsWith(sw)) learnFinished(before)
+        if (sw != null && before.endsWith(sw)) {
+            currentInputConnection?.let { contextFix(it) }
+            learnFinished(textBefore(200))
+        }
         val ctxBefore = if (before.isNotEmpty() && !before.last().isWhitespace()) "$before " else before
         val context = HashMap<String, Float>()
         predictions(ctxBefore, 12).forEachIndexed { i, w -> context[w] = 0.45f - i * 0.025f }
