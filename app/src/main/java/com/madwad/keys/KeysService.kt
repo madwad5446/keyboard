@@ -64,6 +64,8 @@ class KeysService : InputMethodService() {
     private var suggestAllowed = false
     private var correctAllowed = false
     var swipeAllowed = false
+    /** Add a space automatically after punctuation (off in email, web address and password fields). */
+    private var autoSpaceAllowed = false
     private var lastSwipe: String? = null
     private var swipeAlts: List<String> = emptyList()
     /** Last sentence-context fix: original text, the fixed text now in the field. */
@@ -76,6 +78,7 @@ class KeysService : InputMethodService() {
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener { captureClip() }
 
     private val wordAtEnd = Regex("[A-Za-z']+$")
+    private val AUTO_SPACE_AFTER = setOf(".", ",", "!", "?", ";")
     private val tokenRe = Regex("[A-Za-z]+(?:'[A-Za-z]+)?")
 
     override fun onCreate() {
@@ -137,6 +140,7 @@ class KeysService : InputMethodService() {
                 v != InputType.TYPE_TEXT_VARIATION_FILTER
         learnAllowed = isText && !password && !noLearn && prefs.learn && field == Field.TEXT
         swipeAllowed = isText && !password
+        autoSpaceAllowed = isText && !password && field == Field.TEXT
 
         if (!restarting) {
             shift = Shift.OFF
@@ -392,7 +396,7 @@ class KeysService : InputMethodService() {
         val sw = lastSwipe
         if (sw != null) {
             if (before.endsWith(sw) && swipeAlts.size > 1) {
-                return swipeAlts.filter { it != sw }.take(3).map { Sugg(it, it, ST.SWIPE) }
+                return swipeAlts.filter { it != sw.trimEnd() }.take(3).map { Sugg(it, it, ST.SWIPE) }
             }
             if (!before.endsWith(sw)) lastSwipe = null
         }
@@ -475,6 +479,13 @@ class KeysService : InputMethodService() {
     private fun onSeparator(sep: String) {
         val ic = currentInputConnection ?: return
         val now = SystemClock.uptimeMillis()
+        // A space was just added for you: tapping space again doesn't double it.
+        if (sep == " " && autoSpace && textBefore(1) == " ") {
+            autoSpace = false
+            lastSpaceTime = now
+            lastSwipe = null
+            return
+        }
         // Double-tap space for ". "
         if (sep == " " && !autoSpace && now - lastSpaceTime < 450) {
             val b = textBefore(2)
@@ -496,14 +507,15 @@ class KeysService : InputMethodService() {
         learnFinished(textBefore(200))
         var committed = sep
         if (sep != " " && autoSpace && textBefore(1) == " ") {
+            // Punctuation right after an automatic space attaches to the word: "word. "
             ic.deleteSurroundingText(1, 0)
-            committed = "$sep "
-            ic.commitText(committed, 1)
-            autoSpace = true
-        } else {
-            ic.commitText(sep, 1)
-            autoSpace = false
         }
+        val prevChar = textBefore(1).lastOrNull()
+        val numberPunct = (sep == "." || sep == ",") && prevChar != null && prevChar.isDigit()
+        val addSpace = autoSpaceAllowed && sep in AUTO_SPACE_AFTER && !numberPunct
+        committed = if (addSpace) "$sep " else sep
+        ic.commitText(committed, 1)
+        autoSpace = addSpace
         ic.endBatchEdit()
         undo = corrected?.let { Triple(it.first, it.second, committed) }
         lastFix = fixed?.let { (orig, now) -> (orig + committed) to (now + committed) }
@@ -638,9 +650,10 @@ class KeysService : InputMethodService() {
             if (sw != null && textBefore(sw.length) == sw) {
                 ic.beginBatchEdit()
                 ic.deleteSurroundingText(sw.length, 0)
-                ic.commitText(sg.text, 1)
+                ic.commitText(sg.text + " ", 1)
                 ic.endBatchEdit()
-                lastSwipe = sg.text
+                lastSwipe = sg.text + " "
+                autoSpace = true
             }
             return
         }
@@ -767,10 +780,6 @@ class KeysService : InputMethodService() {
         // A previous swiped word is now final: learn it before moving on.
         val sw = lastSwipe
         val before = textBefore(200)
-        if (sw != null && before.endsWith(sw)) {
-            currentInputConnection?.let { contextFix(it) }
-            learnFinished(textBefore(200))
-        }
         val ctxBefore = if (before.isNotEmpty() && !before.last().isWhitespace()) "$before " else before
         val context = HashMap<String, Float>()
         predictions(ctxBefore, 12).forEachIndexed { i, w -> context[w] = 0.45f - i * 0.025f }
@@ -788,10 +797,16 @@ class KeysService : InputMethodService() {
         val best = cased[0]
         val b = textBefore(1)
         val pre = if (b.isNotEmpty() && !b.last().isWhitespace() && b.last() !in "([{\"'“‘/@#-") " " else ""
+        ic.beginBatchEdit()
         ic.commitText(pre + best, 1)
-        lastSwipe = best
+        // The swiped word is final enough to check the word before it and learn from it.
+        contextFix(ic)
+        learnFinished(textBefore(200))
+        ic.commitText(" ", 1)
+        ic.endBatchEdit()
+        lastSwipe = "$best "
         swipeAlts = cased
-        autoSpace = false
+        autoSpace = true
         undo = null
         lastWasDelete = false
         if (shift == Shift.ON) {
