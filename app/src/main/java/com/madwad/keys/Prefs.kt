@@ -95,6 +95,16 @@ class Prefs(ctx: Context) {
                 )
             )
         }
+        // One-time additions to an existing list (runs once per added signature).
+        if (!sp.getBoolean("sigAdded_paypal", false)) {
+            sp.edit().putBoolean("sigAdded_paypal", true).apply()
+            val l = list("signatures")
+            val paypal = "Paypal is madwad5446@hotmail.com"
+            if (paypal !in l) {
+                l.add(paypal)
+                saveList("signatures", l)
+            }
+        }
         return list("signatures")
     }
 
