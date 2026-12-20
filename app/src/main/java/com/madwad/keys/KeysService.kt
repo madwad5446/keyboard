@@ -66,6 +66,8 @@ class KeysService : InputMethodService() {
     var swipeAllowed = false
     /** Add a space automatically after punctuation (off in email, web address and password fields). */
     private var autoSpaceAllowed = false
+    /** How many automatic ". " spaces were added inside the word being typed (only letters typed since). */
+    private var autoDotChain = 0
     private var lastSwipe: String? = null
     private var swipeAlts: List<String> = emptyList()
     /** Last sentence-context fix: original text, the fixed text now in the field. */
@@ -461,12 +463,61 @@ class KeysService : InputMethodService() {
         }
     }
 
+    /** True when, before this "." was typed, the text since the last auto ". " is one plain word. */
+    private fun lastSepWasAutoDotRun(): Boolean {
+        val b = textBefore(120).dropLast(2) // drop the ". " just added
+        val m = Regex("\\. ([A-Za-z0-9_%+-]+)$").find(b)
+        return m != null
+    }
+
+    /** The run of non-space characters right before the cursor. */
+    private fun currentToken(): String = textBefore(120).takeLastWhile { !it.isWhitespace() }
+
+    /** True while typing an email address or web address (no auto-spaces or corrections there). */
+    private fun inAddress(token: String = currentToken()): Boolean {
+        val t = token.lowercase()
+        return t.contains('@') || t.contains("://") || t.startsWith("www.") || t.startsWith("http")
+    }
+
+    /**
+     * Typing "@" means the word before it is an email name: undo any automatic
+     * ". " spaces inside it, so "paul. mader" + "@" becomes "paul.mader@".
+     */
+    private fun joinEmailName(ic: InputConnection) {
+        val gaps = autoDotChain
+        autoDotChain = 0
+        if (gaps <= 0) return
+        val b = textBefore(120)
+        val m = Regex("([A-Za-z0-9_%+-]+(?:\\. [A-Za-z0-9_%+-]+){1,$gaps})$").find(b) ?: return
+        // A capitalized word before the dot ("Thanks. jim@") is a real sentence end: leave it.
+        if (m.value.substringBefore(". ").any { it.isUpperCase() }) return
+        var joined = m.value.replace(". ", ".")
+        // Undo the automatic capital after each joined dot ("paul.Mader" -> "paul.mader").
+        joined = Regex("([a-z0-9])\\.([A-Z])([a-z])").replace(joined) { mr ->
+            mr.groupValues[1] + "." + mr.groupValues[2].lowercase() + mr.groupValues[3]
+        }
+        if (joined == m.value) return
+        ic.deleteSurroundingText(m.value.length, 0)
+        ic.commitText(joined, 1)
+    }
+
     fun typeText(t: String) {
         if (t.length == 1 && t[0] in ".,!?;:") {
             onSeparator(t)
             return
         }
         val ic = currentInputConnection ?: return
+        if (!(t.length == 1 && (t[0].isLetterOrDigit() || t[0] in "_%+-")) && t != "@") autoDotChain = 0
+        if (t == "@" && autoSpaceAllowed) {
+            ic.beginBatchEdit()
+            if (autoSpace && textBefore(1) == " ") ic.deleteSurroundingText(1, 0)
+            joinEmailName(ic)
+            ic.commitText(t, 1)
+            ic.endBatchEdit()
+            autoSpace = false
+            undo = null
+            return
+        }
         ic.commitText(t, 1)
         autoSpace = false
         undo = null
@@ -502,8 +553,9 @@ class KeysService : InputMethodService() {
             }
         }
         ic.beginBatchEdit()
-        val corrected = applyAutocorrect(ic)
-        val fixed = contextFix(ic)
+        val address = inAddress()
+        val corrected = if (address) null else applyAutocorrect(ic)
+        val fixed = if (address) null else contextFix(ic)
         learnFinished(textBefore(200))
         var committed = sep
         if (sep != " " && autoSpace && textBefore(1) == " ") {
@@ -512,10 +564,16 @@ class KeysService : InputMethodService() {
         }
         val prevChar = textBefore(1).lastOrNull()
         val numberPunct = (sep == "." || sep == ",") && prevChar != null && prevChar.isDigit()
-        val addSpace = autoSpaceAllowed && sep in AUTO_SPACE_AFTER && !numberPunct
+        val addSpace = autoSpaceAllowed && sep in AUTO_SPACE_AFTER && !numberPunct && !address
+        val chainBefore = autoDotChain
         committed = if (addSpace) "$sep " else sep
         ic.commitText(committed, 1)
         autoSpace = addSpace
+        // Track ". " gaps added inside one word run, in case it turns out to be an email name.
+        val wordBeforeDot = prevChar != null && (prevChar.isLetterOrDigit() || prevChar in "_%+-")
+        autoDotChain = if (sep == "." && addSpace && wordBeforeDot && !corrected.let { it != null }) {
+            if (chainBefore > 0 && lastSepWasAutoDotRun()) chainBefore + 1 else 1
+        } else 0
         ic.endBatchEdit()
         undo = corrected?.let { Triple(it.first, it.second, committed) }
         lastFix = fixed?.let { (orig, now) -> (orig + committed) to (now + committed) }
@@ -528,6 +586,7 @@ class KeysService : InputMethodService() {
     }
 
     private fun onDelete() {
+        autoDotChain = 0
         val ic = currentInputConnection ?: return
         lastWasDelete = true
         val sel = ic.getSelectedText(0)
@@ -586,6 +645,7 @@ class KeysService : InputMethodService() {
     }
 
     private fun onEnter() {
+        autoDotChain = 0
         val ic = currentInputConnection ?: return
         applyAutocorrect(ic)
         contextFix(ic)
@@ -630,6 +690,7 @@ class KeysService : InputMethodService() {
     }
 
     fun pickSuggestion(sg: Sugg) {
+        autoDotChain = 0
         val ic = currentInputConnection ?: return
         if (sg.type == ST.UNDOFIX) {
             val lf = lastFix
@@ -690,6 +751,7 @@ class KeysService : InputMethodService() {
     }
 
     fun insertSnippet(text: String) {
+        autoDotChain = 0
         lastSwipe = null
         val ic = currentInputConnection ?: return
         val b = textBefore(1)
@@ -705,6 +767,7 @@ class KeysService : InputMethodService() {
     }
 
     fun commitEmoji(e: String) {
+        autoDotChain = 0
         lastSwipe = null
         currentInputConnection?.commitText(e, 1)
         prefs.addRecentEmoji(e)
@@ -714,6 +777,7 @@ class KeysService : InputMethodService() {
     }
 
     fun pasteText(t: String) {
+        autoDotChain = 0
         lastSwipe = null
         currentInputConnection?.commitText(t, 1)
         autoSpace = false
@@ -727,6 +791,7 @@ class KeysService : InputMethodService() {
     }
 
     private fun cursorAction(code: String) {
+        autoDotChain = 0
         val ic = currentInputConnection ?: return
         fun key(kc: Int, extraMeta: Int = 0) {
             val meta = extraMeta or (if (selecting) KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON else 0)
@@ -791,6 +856,7 @@ class KeysService : InputMethodService() {
     }
 
     private fun commitSwipe(words: List<String>) {
+        autoDotChain = 0
         if (words.isEmpty()) return
         val ic = currentInputConnection ?: return
         val cased = words.map { swipeCase(it) }
