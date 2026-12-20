@@ -24,7 +24,7 @@ import android.widget.Toast
 import kotlin.math.hypot
 
 enum class Kind { CHAR, SHIFT, DEL, ENTER, SPACE, SYM, SYM2, ABC, EMOJI, ACT }
-enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR }
+enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR, SIGS }
 
 class K(
     val label: String,
@@ -258,6 +258,7 @@ class KeyboardUi(private val s: KeysService) {
     private fun tools() {
         val items: List<Pair<String, () -> Unit>> = listOf(
             "😊" to { switchMode(Mode.EMOJI) },
+            "✍" to { switchMode(Mode.SIGS) },
             "📋" to { s.captureClip(); switchMode(Mode.CLIP) },
             "✎" to { switchMode(Mode.CURSOR) },
             "123" to { switchMode(Mode.NUMPAD) },
@@ -435,6 +436,7 @@ class KeyboardUi(private val s: KeysService) {
             Mode.EMOJI -> emoji()
             Mode.NUMPAD -> numpad()
             Mode.CLIP -> clip()
+            Mode.SIGS -> signatures()
             Mode.CURSOR -> cursor()
         }
     }
@@ -571,6 +573,103 @@ class KeyboardUi(private val s: KeysService) {
             grid.addView(r, lp(match, wrap))
         }
         scroll.addView(grid)
+        keyArea.addView(scroll, lp(match, 3 * (kh + 2 * gap)))
+        panelBottom()
+    }
+
+    private var sigToDelete: String? = null
+
+    private fun signatures() {
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), 0, dp(4), 0)
+        }
+        header.addView(TextView(ctx).apply {
+            text = "Signatures"
+            setTextColor(theme.text)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+        }, lp(0, wrap, 1f))
+        fun headerBtn(label: String, onClick: () -> Unit) = header.addView(TextView(ctx).apply {
+            text = label
+            setTextColor(accent)
+            textSize = 14f
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setOnClickListener {
+                s.feedback(null)
+                onClick()
+            }
+        })
+        headerBtn("+ Paste") {
+            val clip = s.clipboardText()
+            if (clip.isNullOrBlank()) {
+                Toast.makeText(ctx, "Copy the signature first, then tap + Paste", Toast.LENGTH_SHORT).show()
+            } else {
+                s.prefs.addSignature(clip)
+                Toast.makeText(ctx, "Signature saved", Toast.LENGTH_SHORT).show()
+                renderKeys()
+            }
+        }
+        headerBtn("+ Type") { s.openSignatureEditor() }
+        keyArea.addView(header, lp(match, numRowH + 2 * gap))
+
+        val sigs = s.prefs.signatures()
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(6), 0, dp(6), 0)
+        }
+        if (sigs.isEmpty()) col.addView(hint("No signatures yet. Tap + Type or copy text and tap + Paste."))
+        for (sig in sigs) {
+            val confirming = sigToDelete == sig
+            val row = LinearLayout(ctx).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = rounded(if (confirming) blend(theme.key, Color.RED, 0.25f) else theme.key, dp(8))
+            }
+            row.addView(TextView(ctx).apply {
+                text = if (confirming) "Delete \"${sig.replace("\n", " ")}\"?" else sig
+                maxLines = 3
+                ellipsize = TextUtils.TruncateAt.END
+                setTextColor(theme.text)
+                textSize = 15f
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+            }, lp(0, wrap, 1f))
+            if (confirming) {
+                fun choice(label: String, act: () -> Unit) = row.addView(TextView(ctx).apply {
+                    text = label
+                    setTextColor(accent)
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setPadding(dp(12), dp(10), dp(12), dp(10))
+                    setOnClickListener { act(); sigToDelete = null; renderKeys() }
+                })
+                choice("Delete") { s.prefs.removeSignature(sig) }
+                choice("Keep") {}
+            } else {
+                row.setOnClickListener {
+                    s.feedback(null)
+                    s.insertSignature(sig)
+                }
+                row.setOnLongClickListener {
+                    sigToDelete = sig
+                    renderKeys()
+                    true
+                }
+            }
+            val params = lp(match, wrap)
+            params.setMargins(0, dp(3), 0, dp(3))
+            col.addView(row, params)
+        }
+        col.addView(TextView(ctx).apply {
+            text = "Tap to insert · long-press to delete"
+            setTextColor(theme.sub)
+            textSize = 12f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(6), 0, dp(6))
+        })
+        scroll.addView(col)
         keyArea.addView(scroll, lp(match, 3 * (kh + 2 * gap)))
         panelBottom()
     }
@@ -767,7 +866,7 @@ class KeyboardUi(private val s: KeysService) {
                     }
                     st.repRun = r
                     handler.postDelayed(r, 420)
-                } else if (k.alts.isNotEmpty() || k.kind == Kind.SPACE || k.kind == Kind.SYM) {
+                } else if (k.alts.isNotEmpty() || k.kind == Kind.SPACE || k.kind == Kind.SYM || k.kind == Kind.EMOJI) {
                     val r = Runnable {
                         st.long = true
                         onLong(v, k, st)
@@ -847,6 +946,12 @@ class KeyboardUi(private val s: KeysService) {
             }
             Kind.SYM -> {
                 s.openSettings(false)
+                return
+            }
+            Kind.EMOJI -> {
+                // Long-press 😊 opens signatures.
+                s.feedback(null)
+                switchMode(Mode.SIGS)
                 return
             }
             else -> {}

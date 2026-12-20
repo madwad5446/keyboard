@@ -1013,6 +1013,33 @@ class KeysService : InputMethodService() {
         getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
     }
 
+    /** Current clipboard text, or null. */
+    fun clipboardText(): String? = try {
+        val clip = getSystemService(ClipboardManager::class.java)?.primaryClip
+        if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
+    } catch (e: Exception) {
+        null
+    }
+
+    fun insertSignature(text: String) {
+        val ic = currentInputConnection ?: return
+        val b = textBefore(1)
+        val pre = if (b.isNotEmpty() && !b.last().isWhitespace()) " " else ""
+        ic.commitText(pre + text, 1)
+        autoSpace = false
+        undo = null
+        lastSwipe = null
+        autoDotChain = 0
+    }
+
+    fun openSignatureEditor() {
+        startActivity(
+            Intent(this, SettingsActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra("signature", true)
+        )
+    }
+
     fun openSettings(mic: Boolean) {
         val i = Intent(this, SettingsActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

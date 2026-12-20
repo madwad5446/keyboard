@@ -33,6 +33,9 @@ class SettingsActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var phraseBox: LinearLayout
     private lateinit var swatchRow: LinearLayout
+    private lateinit var sigBox: LinearLayout
+    private lateinit var sigInput: EditText
+    private lateinit var scrollView: ScrollView
 
     private val match = ViewGroup.LayoutParams.MATCH_PARENT
     private val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -49,9 +52,18 @@ class SettingsActivity : Activity() {
             setPadding(dp(18), dp(8), dp(18), dp(48))
         }
         scroll.addView(content)
+        scrollView = scroll
         setContentView(scroll)
         buildUi()
         if (intent.getBooleanExtra("mic", false)) askMic()
+        if (intent.getBooleanExtra("signature", false)) {
+            // Opened from the keyboard's "+ Type": jump to the new-signature box.
+            scroll.post {
+                scroll.smoothScrollTo(0, sigInput.top - dp(80))
+                sigInput.requestFocus()
+                getSystemService(InputMethodManager::class.java)?.showSoftInput(sigInput, 0)
+            }
+        }
     }
 
     override fun onResume() {
@@ -178,6 +190,28 @@ class SettingsActivity : Activity() {
         toggle("Sound on keypress", prefs.sound) { prefs.sound = it }
         note("Swipe across the letters to type a word; tap a suggestion to swap it, or backspace to remove the whole word. Tip: long-press a key for accents and symbols, double-tap space for a period, double-tap ⇧ for caps lock, long-press the space bar and slide to move the cursor, tap 🌐 in the toolbar to switch keyboards. Backspace right after an autocorrect puts your word back.")
 
+        section("Signatures")
+        note("Pre-written text you can insert from the ✍ button on the keyboard toolbar, or by long-pressing 😊. Type or paste a new one here; it can have several lines.")
+        sigInput = EditText(this).apply {
+            hint = "New signature"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+            gravity = Gravity.TOP or Gravity.START
+        }
+        content.addView(sigInput, LinearLayout.LayoutParams(match, wrap))
+        button("Save signature") {
+            val t = sigInput.text.toString().trim()
+            if (t.isNotEmpty()) {
+                prefs.addSignature(t)
+                sigInput.setText("")
+                renderSignatures()
+                Toast.makeText(this, "Signature saved", Toast.LENGTH_SHORT).show()
+            }
+        }
+        sigBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(sigBox, LinearLayout.LayoutParams(match, wrap))
+        renderSignatures()
+
         section("My phrases")
         note("Pinned phrases always show in the phrase row. Anything you type twice or more is learned on its own. Long-press a phrase in the row to pin or unpin it.")
         val addRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -220,6 +254,35 @@ class SettingsActivity : Activity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+    }
+
+    private fun renderSignatures() {
+        sigBox.removeAllViews()
+        for (sig in prefs.signatures()) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, dp(4), 0, dp(4))
+            }
+            row.addView(TextView(this).apply {
+                text = sig
+                textSize = 15f
+            }, LinearLayout.LayoutParams(0, wrap, 1f))
+            row.addView(Button(this).apply {
+                text = "✕"
+                setOnClickListener {
+                    AlertDialog.Builder(this@SettingsActivity)
+                        .setMessage("Delete this signature?")
+                        .setPositiveButton("Delete") { _, _ ->
+                            prefs.removeSignature(sig)
+                            renderSignatures()
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            })
+            sigBox.addView(row, LinearLayout.LayoutParams(match, wrap))
         }
     }
 

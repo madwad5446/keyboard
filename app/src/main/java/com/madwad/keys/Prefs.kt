@@ -83,6 +83,36 @@ class Prefs(ctx: Context) {
         sp.edit().putString(key, JSONArray(l).toString()).apply()
     }
 
+    /** Saved signatures (pre-written text to insert). Starts with Paul's defaults. */
+    fun signatures(): MutableList<String> {
+        if (!sp.contains("signatures")) {
+            saveList(
+                "signatures", listOf(
+                    "Paul Mader",
+                    "812 S Park Ave\nNeenah, WI 54956",
+                    "paul.mader@gmail.com",
+                    "Ambar Mader"
+                )
+            )
+        }
+        return list("signatures")
+    }
+
+    fun addSignature(t: String) {
+        val text = t.trim()
+        if (text.isEmpty()) return
+        val l = signatures()
+        l.remove(text)
+        l.add(text)
+        saveList("signatures", l)
+    }
+
+    fun removeSignature(t: String) {
+        val l = signatures()
+        l.remove(t)
+        saveList("signatures", l)
+    }
+
     fun addClip(t: String) {
         val l = list("clips")
         l.remove(t)
