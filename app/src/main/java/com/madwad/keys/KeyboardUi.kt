@@ -23,7 +23,7 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.hypot
 
-enum class Kind { CHAR, SHIFT, DEL, ENTER, SPACE, SYM, SYM2, ABC, EMOJI, ACT }
+enum class Kind { CHAR, SHIFT, DEL, ENTER, SPACE, SYM, SYM2, ABC, EMOJI, ACT, NUM }
 enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR, SIGS }
 
 class K(
@@ -71,18 +71,25 @@ private val ALTS: Map<String, List<String>> = mapOf(
     "'" to listOf("‘", "’", "`"),
     "\"" to listOf("“", "”", "«", "»"),
     "@" to listOf("#", "&", "_"),
+    "%" to listOf("‰"),
+    "=" to listOf("≠", "≈", "÷", "×"),
+    "°" to listOf("©", "®", "™", "✓", "§", "¶", "•"),
+    "€" to listOf("¢"),
+    "<" to listOf("«", "≤"),
+    ">" to listOf("»", "≥"),
+    "&" to listOf("§"),
+    "_" to listOf("…"),
     ".com" to listOf(".net", ".org", ".edu", ".gov", ".io", ".co")
 )
 
+// Symbol pages: a full row of 10, then 7 between the page key and ⌫ (Gboard-style).
 private val SYM1 = listOf(
-    listOf("@", "#", "$", "%", "&", "-", "+", "(", ")", "/"),
-    listOf("*", "\"", "'", ":", ";", "!", "?", "_", "="),
-    listOf(",", ".", "~", "`", "|", "^", "\\")
+    listOf("@", "#", "$", "_", "&", "-", "+", "(", ")", "/"),
+    listOf("*", "\"", "'", ":", ";", "!", "?")
 )
 private val SYM2 = listOf(
-    listOf("£", "€", "¥", "¢", "°", "{", "}", "[", "]", "§"),
-    listOf("<", ">", "©", "®", "™", "✓", "¶", "…", "•"),
-    listOf("¿", "¡", "«", "»", "‰", "÷", "×")
+    listOf("~", "`", "|", "%", "=", "^", "\\", "<", ">", "°"),
+    listOf("£", "€", "¥", "{", "}", "[", "]")
 )
 
 private val EMOJI_CATS: List<Pair<String, String>> = listOf(
@@ -488,14 +495,25 @@ class KeyboardUi(private val s: KeysService) {
     }
 
     private fun symbols(rows: List<List<String>>, other: Kind, otherLabel: String) {
+        // Three rows under the number row instead of four: make them taller so the
+        // keyboard keeps the same height as the letter layout.
+        val h = (4 * (kh + 2 * gap)) / 3 - 2 * gap
         addRow("1234567890".map { ch(it.toString()) }, numRowH)
-        addRow(rows[0].map { ch(it) }, kh)
-        addRow(rows[1].map { ch(it) }, kh, 0.5f)
+        addRow(rows[0].map { ch(it) }, h)
         addRow(
-            listOf(K(otherLabel, "", 1.5f, other, mod = true)) + rows[2].map { ch(it) } +
-                    K("⌫", "", 1.5f, Kind.DEL, mod = true), kh
+            listOf(K(otherLabel, "", 1.5f, other, mod = true)) + rows[1].map { ch(it) } +
+                    K("⌫", "", 1.5f, Kind.DEL, mod = true), h
         )
-        bottomRow(Kind.ABC, "ABC")
+        addRow(
+            listOf(
+                K("ABC", "", 1.4f, Kind.ABC, mod = true),
+                ch(","),
+                K("12\n34", "", 1f, Kind.NUM),
+                K("space", " ", 4f, Kind.SPACE),
+                K(".", ".", 1f, Kind.CHAR, ALTS["."] ?: emptyList(), mod = true),
+                K(s.enterLabel(), "", 1.5f, Kind.ENTER)
+            ), h
+        )
     }
 
     private fun numpad() {
@@ -784,9 +802,11 @@ class KeyboardUi(private val s: KeysService) {
         val tv = TextView(ctx)
         tv.gravity = Gravity.CENTER
         tv.includeFontPadding = false
-        tv.maxLines = 1
+        tv.maxLines = if (k.label.contains('\n')) 2 else 1
+        if (k.label.contains('\n')) tv.setLineSpacing(0f, 0.85f)
         tv.textSize = when {
             k.kind == Kind.SPACE -> 13f
+            k.kind == Kind.NUM -> 13f
             k.label.length > 2 -> 14f
             mode == Mode.NUMPAD -> 24f
             h < kh -> 17f

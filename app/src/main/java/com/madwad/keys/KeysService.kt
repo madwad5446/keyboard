@@ -460,6 +460,7 @@ class KeysService : InputMethodService() {
             Kind.ABC -> u.switchMode(Mode.LETTERS)
             Kind.EMOJI -> u.switchMode(Mode.EMOJI)
             Kind.ACT -> cursorAction(k.code)
+            Kind.NUM -> u.switchMode(Mode.NUMPAD)
         }
     }
 
