@@ -209,6 +209,10 @@ class KeyboardUi(private val s: KeysService) {
         val p = LinearLayout(ctx)
         p.orientation = LinearLayout.VERTICAL
         p.gravity = Gravity.CENTER
+        p.addView(iconBtn("✍", 24f) {
+            s.feedback(null)
+            switchMode(Mode.SIGS)
+        }, lp(match, dp(64)))
         p.addView(iconBtn("⇆", 24f) {
             s.feedback(null)
             s.prefs.oneHand = if (s.prefs.oneHand == "left") "right" else "left"
@@ -259,8 +263,51 @@ class KeyboardUi(private val s: KeysService) {
             }, lp(0, match, 1f))
             return
         }
+        val bar = actionBar
+        if (bar != null) {
+            renderActionBar(bar.first, bar.second)
+            return
+        }
         if (showTools || suggestions.isEmpty()) tools() else suggestionViews()
     }
+
+    /** A question with buttons shown in the suggestion bar (e.g. "Remove "word"?"). */
+    private var actionBar: Pair<String, List<Pair<String, () -> Unit>>>? = null
+
+    private fun showActionBar(question: String, actions: List<Pair<String, () -> Unit>>) {
+        actionBar = question to (actions + ("Cancel" to {}))
+        renderStripContent()
+    }
+
+    private fun renderActionBar(question: String, actions: List<Pair<String, () -> Unit>>) {
+        stripContent.addView(TextView(ctx).apply {
+            text = question
+            setTextColor(theme.text)
+            textSize = 14f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), 0, dp(4), 0)
+        }, lp(0, match, 1f))
+        for ((label, act) in actions) {
+            stripContent.addView(TextView(ctx).apply {
+                text = label
+                setTextColor(if (label == "Cancel") theme.sub else accent)
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), 0, dp(10), 0)
+                setOnClickListener {
+                    s.feedback(null)
+                    actionBar = null
+                    act()
+                    renderStripContent()
+                }
+            }, lp(wrap, match))
+        }
+    }
+
+    private fun short(t: String) = t.replace('\n', ' ').let { if (it.length > 22) it.take(21) + "…" else it }
 
     private fun tools() {
         val items: List<Pair<String, () -> Unit>> = listOf(
@@ -301,6 +348,14 @@ class KeyboardUi(private val s: KeysService) {
                 setOnClickListener {
                     s.feedback(null)
                     s.pickSuggestion(sg)
+                }
+                if (sg.type == ST.WORD || sg.type == ST.NEXT || sg.type == ST.PHRASE || sg.type == ST.SWIPE) {
+                    setOnLongClickListener {
+                        s.feedback(null)
+                        val item = if (sg.type == ST.PHRASE) sg.full else sg.text
+                        showActionBar("Remove \"${short(item)}\"?", listOf("Remove" to { s.removeSuggestion(item) }))
+                        true
+                    }
                 }
             }
             stripContent.addView(tv, lp(0, match, if (sg.type == ST.PHRASE) 2f else 1f))
@@ -351,10 +406,17 @@ class KeyboardUi(private val s: KeysService) {
                     s.insertSnippet(p)
                 }
                 setOnLongClickListener {
-                    if (pinned) PhraseMemory.unpin(p) else PhraseMemory.pin(p)
-                    PhraseMemory.save()
-                    Toast.makeText(ctx, if (pinned) "Unpinned" else "Pinned", Toast.LENGTH_SHORT).show()
-                    refreshSnippets()
+                    s.feedback(null)
+                    showActionBar(
+                        "\"${short(p)}\"", listOf(
+                            (if (pinned) "Unpin" else "Pin") to {
+                                if (pinned) PhraseMemory.unpin(p) else PhraseMemory.pin(p)
+                                PhraseMemory.save()
+                                refreshSnippets()
+                            },
+                            "Remove" to { s.removeSuggestion(p) }
+                        )
+                    )
                     true
                 }
             }
@@ -863,6 +925,11 @@ class KeyboardUi(private val s: KeysService) {
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 bg.setColor(pressedColor(k))
+                if (actionBar != null) {
+                    // Typing again dismisses an open "Remove?" question.
+                    actionBar = null
+                    renderStripContent()
+                }
                 st.downX = e.x
                 st.downY = e.y
                 st.long = false

@@ -39,7 +39,7 @@ object ST {
     const val UNDOFIX = 5
 }
 
-data class Sugg(val text: String, val label: String, val type: Int, val bold: Boolean = false)
+data class Sugg(val text: String, val label: String, val type: Int, val bold: Boolean = false, val full: String = text)
 
 class KeysService : InputMethodService() {
     lateinit var prefs: Prefs
@@ -269,8 +269,8 @@ class KeysService : InputMethodService() {
         val p1 = t.last()
         val p2 = t.getOrNull(t.size - 2)
         val out = LinkedHashSet<String>()
+        // Only your own habits: words you've typed after these words at least 3 times.
         out.addAll(PhraseMemory.nextWords(p2, p1, n))
-        if (p1 != "^") dict?.commonNext(p1)?.let { out.addAll(it) }
         return out.take(n)
     }
 
@@ -402,9 +402,9 @@ class KeysService : InputMethodService() {
             }
             if (!before.endsWith(sw)) lastSwipe = null
         }
-        PhraseMemory.completion(sentenceSoFar(before))?.let { rest ->
+        PhraseMemory.completion(sentenceSoFar(before))?.let { (full, rest) ->
             val shown = rest.trim().let { if (it.length > 32) it.take(31) + "…" else it }
-            out.add(Sugg(rest, "✦ $shown", ST.PHRASE))
+            out.add(Sugg(rest, "✦ $shown", ST.PHRASE, full = full))
         }
         val word = currentWordFrom(before)
         val d = dict
@@ -423,6 +423,7 @@ class KeysService : InputMethodService() {
             d.completions(lw, 6).forEach { cands.add(matchCase(word, it)) }
             if (!known) d.corrections(lw, 3).forEach { cands.add(matchCase(word, it)) }
             cands.remove(word)
+            cands.removeAll { PhraseMemory.isBlocked(it) }
             val maxWords = if (out.isEmpty()) 2 else 1
             out.add(Sugg(word, if (known) word else "\"$word\"", ST.TYPED, bold = auto == null && known))
             cands.take(maxWords).forEach { out.add(Sugg(it, it, ST.WORD, bold = it == auto)) }
@@ -1020,6 +1021,14 @@ class KeysService : InputMethodService() {
         if (clip != null && clip.itemCount > 0) clip.getItemAt(0).coerceToText(this)?.toString() else null
     } catch (e: Exception) {
         null
+    }
+
+    /** Removes a suggested word or phrase so it isn't suggested again. */
+    fun removeSuggestion(text: String) {
+        PhraseMemory.block(text)
+        PhraseMemory.save()
+        ui?.refreshSnippets()
+        scheduleRefresh()
     }
 
     fun insertSignature(text: String) {

@@ -14,6 +14,11 @@ object PhraseMemory {
 
     private val phrases = HashMap<String, Entry>()
     private val pinned = ArrayList<String>()
+    /** Words and phrases you removed from suggestions (lowercase); never suggested again. */
+    private val blocked = HashSet<String>()
+
+    /** How many times you must have used a word or phrase before it is suggested. */
+    const val MIN_USES = 3
     private val bigrams = HashMap<String, HashMap<String, Int>>()
     private val words = HashMap<String, Int>()
     private var file: File? = null
@@ -31,6 +36,7 @@ object PhraseMemory {
         try {
             val o = JSONObject(f.readText())
             o.optJSONArray("pinned")?.let { a -> for (i in 0 until a.length()) pinned.add(a.getString(i)) }
+            o.optJSONArray("blocked")?.let { a -> for (i in 0 until a.length()) blocked.add(a.getString(i)) }
             o.optJSONObject("phrases")?.let { p ->
                 p.keys().forEach { k ->
                     val e = p.getJSONArray(k)
@@ -58,6 +64,7 @@ object PhraseMemory {
         try {
             val o = JSONObject()
             o.put("pinned", JSONArray(pinned))
+            o.put("blocked", JSONArray(blocked.toList()))
             val p = JSONObject()
             phrases.forEach { (k, e) -> p.put(k, JSONArray().put(e.text).put(e.count)) }
             o.put("phrases", p)
@@ -89,6 +96,7 @@ object PhraseMemory {
         val wc = s.split(' ').size
         if (wc in 2..20 && s.length <= 160 && !longNumber.containsMatchIn(s) && !s.contains("http")) {
             val k = key(s)
+            if (k in blocked) return
             val e = phrases[k]
             if (e == null) phrases[k] = Entry(s, 1) else {
                 e.count++
@@ -142,7 +150,9 @@ object PhraseMemory {
 
     @Synchronized
     fun userCompletions(prefix: String, n: Int): List<String> =
-        words.entries.filter { it.value >= 3 && it.key.length > prefix.length && it.key.startsWith(prefix) }
+        words.entries.filter {
+            it.value >= MIN_USES && it.key.length > prefix.length && it.key.startsWith(prefix) && it.key !in blocked
+        }
             .sortedByDescending { it.value }.take(n).map { it.key }
 
     /** Your own words (typed at least twice) starting with [c], for swipe matching. */
@@ -156,18 +166,38 @@ object PhraseMemory {
     fun nextWords(p2: String?, p1: String, n: Int): List<String> {
         val out = LinkedHashSet<String>()
         if (p2 != null) {
-            bigrams["$p2 $p1"]?.entries?.sortedByDescending { it.value }?.forEach { out.add(it.key) }
+            bigrams["$p2 $p1"]?.entries?.filter { it.value >= MIN_USES }?.sortedByDescending { it.value }
+                ?.forEach { out.add(it.key) }
         }
-        bigrams[p1]?.entries?.sortedByDescending { it.value }?.forEach { out.add(it.key) }
-        return out.take(n)
+        bigrams[p1]?.entries?.filter { it.value >= MIN_USES }?.sortedByDescending { it.value }
+            ?.forEach { out.add(it.key) }
+        return out.filter { it !in blocked }.take(n)
     }
 
-    /** Pinned phrases first, then phrases typed at least twice, most used first. */
+    @Synchronized
+    fun isBlocked(t: String) = key(t) in blocked
+
+    /** Removes a word or phrase from suggestions for good (it stays out even if typed again). */
+    @Synchronized
+    fun block(t: String) {
+        val k = key(t)
+        if (k.isEmpty()) return
+        blocked.add(k)
+        phrases.remove(k)
+        pinned.removeAll { key(it) == k }
+        if (!k.contains(' ')) {
+            words.remove(k)
+            for (m in bigrams.values) m.remove(k)
+        }
+        dirty = true
+    }
+
+    /** Pinned phrases first, then phrases used at least [MIN_USES] times, most used first. */
     @Synchronized
     fun snippets(n: Int): List<String> {
         val out = ArrayList<String>(pinned)
         val pinnedKeys = pinned.map { key(it) }.toSet()
-        phrases.values.filter { it.count >= 2 && key(it.text) !in pinnedKeys }
+        phrases.values.filter { it.count >= MIN_USES && key(it.text) !in pinnedKeys && key(it.text) !in blocked }
             .sortedByDescending { it.count }
             .take(maxOf(0, n - out.size))
             .forEach { out.add(it.text) }
@@ -223,7 +253,7 @@ object PhraseMemory {
 
     /** If what you've typed so far matches the start of a known phrase, returns the rest of it. */
     @Synchronized
-    fun completion(soFar: String): String? {
+    fun completion(soFar: String): Pair<String, String>? {
         val lk = soFar.trimStart().lowercase().replace(spaces, " ")
         if (lk.length < 3) return null
         var best: String? = null
@@ -237,12 +267,12 @@ object PhraseMemory {
         }
         if (best == null) {
             for (e in phrases.values) {
-                if (e.count >= 2 && e.count > bestScore && e.text.length > lk.length && e.text.lowercase().startsWith(lk)) {
+                if (e.count >= MIN_USES && key(e.text) !in blocked && e.count > bestScore && e.text.length > lk.length && e.text.lowercase().startsWith(lk)) {
                     best = e.text
                     bestScore = e.count
                 }
             }
         }
-        return best?.substring(lk.length)
+        return best?.let { it to it.substring(lk.length) }
     }
 }
