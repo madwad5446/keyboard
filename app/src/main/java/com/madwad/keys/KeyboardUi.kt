@@ -220,6 +220,10 @@ class KeyboardUi(private val s: KeysService) {
             s.feedback(null)
             switchMode(Mode.SIGS)
         }, lp(match, dp(64)))
+        p.addView(iconBtn("GIF", 15f) {
+            s.feedback(null)
+            switchMode(Mode.GIF)
+        }.apply { setTypeface(null, Typeface.BOLD) }, lp(match, dp(64)))
         p.addView(iconBtn("⇆", 24f) {
             s.feedback(null)
             s.prefs.oneHand = if (s.prefs.oneHand == "left") "right" else "left"
@@ -320,7 +324,6 @@ class KeyboardUi(private val s: KeysService) {
         val items: List<Pair<String, () -> Unit>> = listOf(
             "😊" to { switchMode(Mode.EMOJI) },
             "✍" to { switchMode(Mode.SIGS) },
-            "GIF" to { switchMode(Mode.GIF) },
             "📋" to { s.captureClip(); switchMode(Mode.CLIP) },
             "✎" to { switchMode(Mode.CURSOR) },
             "123" to { switchMode(Mode.NUMPAD) },
@@ -331,7 +334,10 @@ class KeyboardUi(private val s: KeysService) {
             "🌐" to { s.showImePicker() },
             "⚙" to { s.openSettings(false) }
         )
-        for ((label, act) in items) {
+        val shown = if (s.prefs.oneHand == "off") {
+            items.toMutableList().apply { add(2, "GIF" to { switchMode(Mode.GIF) }) }
+        } else items
+        for ((label, act) in shown) {
             stripContent.addView(iconBtn(label, if (label == "123" || label == "GIF") 14f else 19f) {
                 s.feedback(null)
                 act()
