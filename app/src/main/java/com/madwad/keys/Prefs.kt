@@ -71,6 +71,22 @@ class Prefs(ctx: Context) {
         get() = b("learn", true)
         set(v) = setB("learn", v)
 
+    /** GIF library: "klipy" (default) or "giphy", and your free key for it. */
+    var gifProvider: String
+        get() = sp.getString("gifProvider", "klipy") ?: "klipy"
+        set(v) { sp.edit().putString("gifProvider", v).apply() }
+    var gifKey: String
+        get() = sp.getString("gifKey", "") ?: ""
+        set(v) { sp.edit().putString("gifKey", v.trim()).apply() }
+
+    /** A random ID for this phone that the GIF service asks for (not linked to you). */
+    fun customerId(): String {
+        sp.getString("customerId", null)?.let { return it }
+        val id = java.util.UUID.randomUUID().toString()
+        sp.edit().putString("customerId", id).apply()
+        return id
+    }
+
     fun theme(): Theme = THEMES[themeIndex.coerceIn(0, THEMES.size - 1)]
     fun accentColor(): Int = if (accent != 0) accent else theme().accent
 

@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Used only for GIF search and download. -->
+    <uses-permission android:name="android.permission.INTERNET" />
 
     <queries>
         <intent>
@@ -38,5 +40,10 @@
                 android:name="android.view.im"
                 android:resource="@xml/method" />
         </service>
+        <provider
+            android:name=".GifFileProvider"
+            android:authorities="com.madwad.keys.gifs"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

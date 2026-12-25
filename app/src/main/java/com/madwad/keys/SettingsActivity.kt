@@ -190,6 +190,24 @@ class SettingsActivity : Activity() {
         toggle("Sound on keypress", prefs.sound) { prefs.sound = it }
         note("Swipe across the letters to type a word; tap a suggestion to swap it, or backspace to remove the whole word. Tip: long-press a key for accents and symbols, double-tap space for a period, double-tap ⇧ for caps lock, long-press the space bar and slide to move the cursor, tap 🌐 in the toolbar to switch keyboards. Backspace right after an autocorrect puts your word back.")
 
+        section("GIFs")
+        note("GIF search uses a free online library. Get a free key at partner.klipy.com (sign up, create an app, copy its API key), then paste it below. A GIPHY key from developers.giphy.com works too. Open GIFs from the GIF button on the toolbar or emoji panel.")
+        val providers = listOf("klipy", "giphy")
+        spinner("GIF library", listOf("KLIPY (recommended)", "GIPHY"), providers.indexOf(prefs.gifProvider).coerceAtLeast(0)) {
+            prefs.gifProvider = providers[it]
+        }
+        val keyInput = EditText(this).apply {
+            hint = "Paste your GIF API key"
+            setText(prefs.gifKey)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            isSingleLine = true
+        }
+        content.addView(keyInput, LinearLayout.LayoutParams(match, wrap))
+        button("Save GIF key") {
+            prefs.gifKey = keyInput.text.toString()
+            Toast.makeText(this, if (prefs.gifKey.isEmpty()) "GIF key removed" else "GIF key saved", Toast.LENGTH_SHORT).show()
+        }
+
         section("Signatures")
         note("Pre-written text you can insert from the ✍ button on the keyboard toolbar, or by long-pressing 😊. Type or paste a new one here; it can have several lines.")
         sigInput = EditText(this).apply {
@@ -238,7 +256,7 @@ class SettingsActivity : Activity() {
         content.addView(phraseBox, LinearLayout.LayoutParams(match, wrap))
 
         section("Privacy")
-        note("Everything the keyboard learns stays on this phone. It never learns from password fields or from apps that ask for incognito typing.")
+        note("Everything the keyboard learns stays on this phone. It never learns from password fields or from apps that ask for incognito typing. The keyboard only goes online for GIFs: your GIF search words go to the GIF library you picked, and nothing else you type is sent.")
         button("Clear clipboard history") {
             prefs.saveList("clips", emptyList())
             Toast.makeText(this, "Clipboard history cleared", Toast.LENGTH_SHORT).show()

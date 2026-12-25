@@ -2,6 +2,9 @@ package com.madwad.keys
 
 import android.content.Context
 import android.graphics.Color
+import android.widget.ImageView
+import android.os.Build
+import android.graphics.drawable.AnimatedImageDrawable
 import android.graphics.PointF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,7 +27,7 @@ import android.widget.Toast
 import kotlin.math.hypot
 
 enum class Kind { CHAR, SHIFT, DEL, ENTER, SPACE, SYM, SYM2, ABC, EMOJI, ACT, NUM }
-enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR, SIGS }
+enum class Mode { LETTERS, SYM, SYM2, EMOJI, NUMPAD, CLIP, CURSOR, SIGS, GIF }
 
 class K(
     val label: String,
@@ -171,7 +174,9 @@ class KeyboardUi(private val s: KeysService) {
         root.setBackgroundColor(theme.bg)
         root.setPadding(0, dp(2), 0, dp(6))
 
-        if (s.prefs.snippetRow) {
+        if (s.searchTarget != null) {
+            buildSearchHeader()
+        } else if (s.prefs.snippetRow) {
             snippetScroll.removeAllViews()
             snippetScroll.isHorizontalScrollBarEnabled = false
             snippetRow.orientation = LinearLayout.HORIZONTAL
@@ -183,8 +188,10 @@ class KeyboardUi(private val s: KeysService) {
         }
 
         // Suggestions and next-word predictions sit directly above the number row.
-        buildStrip()
-        root.addView(strip, lp(match, dp(42)))
+        if (s.searchTarget == null) {
+            buildStrip()
+            root.addView(strip, lp(match, dp(42)))
+        }
 
         body.removeAllViews()
         body.orientation = LinearLayout.HORIZONTAL
@@ -313,6 +320,7 @@ class KeyboardUi(private val s: KeysService) {
         val items: List<Pair<String, () -> Unit>> = listOf(
             "😊" to { switchMode(Mode.EMOJI) },
             "✍" to { switchMode(Mode.SIGS) },
+            "GIF" to { switchMode(Mode.GIF) },
             "📋" to { s.captureClip(); switchMode(Mode.CLIP) },
             "✎" to { switchMode(Mode.CURSOR) },
             "123" to { switchMode(Mode.NUMPAD) },
@@ -324,7 +332,7 @@ class KeyboardUi(private val s: KeysService) {
             "⚙" to { s.openSettings(false) }
         )
         for ((label, act) in items) {
-            stripContent.addView(iconBtn(label, if (label == "123") 14f else 19f) {
+            stripContent.addView(iconBtn(label, if (label == "123" || label == "GIF") 14f else 19f) {
                 s.feedback(null)
                 act()
             }, lp(0, match, 1f))
@@ -428,7 +436,7 @@ class KeyboardUi(private val s: KeysService) {
 
     // ---------- swipe typing ----------
 
-    fun swipeActive(): Boolean = mode == Mode.LETTERS && s.prefs.swipe && s.swipeAllowed
+    fun swipeActive(): Boolean = mode == Mode.LETTERS && s.prefs.swipe && s.swipeAllowed && s.searchTarget == null
 
     fun popupShowing(): Boolean = popup != null
 
@@ -506,6 +514,7 @@ class KeyboardUi(private val s: KeysService) {
             Mode.NUMPAD -> numpad()
             Mode.CLIP -> clip()
             Mode.SIGS -> signatures()
+            Mode.GIF -> gifPanel()
             Mode.CURSOR -> cursor()
         }
     }
@@ -614,6 +623,19 @@ class KeyboardUi(private val s: KeysService) {
     private fun emoji() {
         val tabs = LinearLayout(ctx)
         tabs.orientation = LinearLayout.HORIZONTAL
+        fun tabBtn(label: String, size: Float, act: () -> Unit) = tabs.addView(TextView(ctx).apply {
+            text = label
+            textSize = size
+            gravity = Gravity.CENTER
+            setTextColor(accent)
+            setTypeface(null, Typeface.BOLD)
+            setOnClickListener {
+                s.feedback(null)
+                act()
+            }
+        }, lp(0, match, 1f))
+        tabBtn("🔍", 17f) { s.startSearch(SearchTarget.EMOJI) }
+        tabBtn("GIF", 13f) { switchMode(Mode.GIF) }
         val icons = listOf("🕘") + EMOJI_CATS.map { it.first }
         icons.forEachIndexed { i, icon ->
             tabs.addView(TextView(ctx).apply {
@@ -653,6 +675,245 @@ class KeyboardUi(private val s: KeysService) {
             grid.addView(r, lp(match, wrap))
         }
         scroll.addView(grid)
+        keyArea.addView(scroll, lp(match, 3 * (kh + 2 * gap)))
+        panelBottom()
+    }
+
+    // ---------- search bar (emoji and GIF) ----------
+
+    private var queryView: TextView? = null
+    private val emojiResults = LinearLayout(ctx)
+
+    private fun buildSearchHeader() {
+        val target = s.searchTarget ?: return
+        // Results row: live emoji matches, or a hint for GIFs.
+        if (target == SearchTarget.EMOJI) {
+            val sc = HorizontalScrollView(ctx)
+            sc.isHorizontalScrollBarEnabled = false
+            (emojiResults.parent as? ViewGroup)?.removeView(emojiResults)
+            emojiResults.orientation = LinearLayout.HORIZONTAL
+            emojiResults.gravity = Gravity.CENTER_VERTICAL
+            sc.addView(emojiResults, FrameLayout.LayoutParams(wrap, match))
+            root.addView(sc, lp(match, dp(46)))
+        } else {
+            root.addView(TextView(ctx).apply {
+                text = "Type what you're looking for, then tap 🔍"
+                setTextColor(theme.sub)
+                textSize = 13f
+                gravity = Gravity.CENTER
+            }, lp(match, dp(46)))
+        }
+        val bar = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = rounded(theme.key, dp(20))
+            setPadding(dp(14), 0, dp(4), 0)
+        }
+        bar.addView(TextView(ctx).apply {
+            text = "🔍"
+            textSize = 15f
+        })
+        val q = TextView(ctx).apply {
+            textSize = 16f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.START
+            setPadding(dp(8), 0, dp(8), 0)
+        }
+        queryView = q
+        bar.addView(q, lp(0, wrap, 1f))
+        bar.addView(iconBtn("✕", 18f) {
+            s.feedback(null)
+            s.endSearch(false)
+        }, lp(dp(44), match))
+        val params = lp(match, dp(40))
+        params.setMargins(dp(8), dp(1), dp(8), dp(1))
+        root.addView(bar, params)
+        onSearchChanged()
+    }
+
+    /** Refreshes the search bar text and live emoji results as you type. */
+    fun onSearchChanged() {
+        val target = s.searchTarget ?: return
+        val query = s.searchQuery.toString()
+        queryView?.let {
+            if (query.isEmpty()) {
+                it.text = if (target == SearchTarget.EMOJI) "Search emoji" else "Search ${gifBrand()}"
+                it.setTextColor(theme.sub)
+            } else {
+                it.text = query + "▏"
+                it.setTextColor(theme.text)
+            }
+        }
+        if (target == SearchTarget.EMOJI) {
+            emojiResults.removeAllViews()
+            val found = EmojiSearch.search(ctx, query)
+            if (query.isNotBlank() && found.isEmpty()) {
+                emojiResults.addView(TextView(ctx).apply {
+                    text = "No emoji found"
+                    setTextColor(theme.sub)
+                    textSize = 13f
+                    setPadding(dp(12), 0, dp(12), 0)
+                }, lp(wrap, match))
+            }
+            for (e in found) {
+                emojiResults.addView(TextView(ctx).apply {
+                    text = e
+                    textSize = 26f
+                    gravity = Gravity.CENTER
+                    setOnClickListener {
+                        s.feedback(null)
+                        s.commitEmoji(e)
+                    }
+                }, lp(dp(48), match))
+            }
+        }
+    }
+
+    // ---------- GIF panel ----------
+
+    private var gifQuery = ""
+    private var gifResults: List<Gif> = emptyList()
+    private var gifPage = 1
+    private var gifHasMore = false
+    private var gifLoading = false
+    private var gifLoaded = false
+    private var gifError: String? = null
+
+    private fun gifBrand() = if (s.prefs.gifProvider == "giphy") "GIPHY" else "KLIPY"
+
+    fun setGifQuery(q: String) {
+        gifQuery = q
+        gifResults = emptyList()
+        gifLoaded = false
+        loadGifs(reset = true)
+    }
+
+    private fun loadGifs(reset: Boolean) {
+        if (gifLoading) return
+        gifLoading = true
+        gifError = null
+        val page = if (reset) 1 else gifPage + 1
+        GifClient.search(s.prefs, gifQuery, page) { res ->
+            gifLoading = false
+            gifLoaded = true
+            if (res.error != null) {
+                gifError = res.error
+            } else {
+                gifResults = if (reset) res.gifs else gifResults + res.gifs
+                gifPage = page
+                gifHasMore = res.hasMore
+            }
+            if (mode == Mode.GIF && s.searchTarget == null) renderKeys()
+        }
+    }
+
+    private fun gifPanel() {
+        val header = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(8), dp(4), dp(4), dp(4))
+        }
+        header.addView(TextView(ctx).apply {
+            text = "🔍  " + (if (gifQuery.isEmpty()) "Search ${gifBrand()}" else gifQuery)
+            setTextColor(if (gifQuery.isEmpty()) theme.sub else theme.text)
+            textSize = 15f
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(14), 0, dp(14), 0)
+            background = rounded(theme.key, dp(18))
+            setOnClickListener {
+                s.feedback(null)
+                s.startSearch(SearchTarget.GIF)
+            }
+        }, lp(0, match, 1f))
+        if (gifQuery.isNotEmpty()) {
+            header.addView(iconBtn("✕", 16f) {
+                s.feedback(null)
+                setGifQuery("")
+            }, lp(dp(40), match))
+        }
+        header.addView(iconBtn("😊", 18f) {
+            s.feedback(null)
+            switchMode(Mode.EMOJI)
+        }, lp(dp(44), match))
+        keyArea.addView(header, lp(match, numRowH + 2 * gap))
+
+        val scroll = ScrollView(ctx)
+        val col = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(4), 0, dp(4), 0)
+        }
+        when {
+            s.prefs.gifKey.isBlank() -> {
+                col.addView(hint("GIFs need a free ${gifBrand()} key. Open Mader Keys settings, go to GIFs, and paste your key."))
+                col.addView(TextView(ctx).apply {
+                    text = "Open settings"
+                    setTextColor(accent)
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(8), 0, dp(8))
+                    setOnClickListener { s.openSettings(false) }
+                })
+            }
+            gifError != null && gifResults.isEmpty() -> {
+                col.addView(hint("Couldn't load GIFs (${gifError}). Check your connection and your ${gifBrand()} key."))
+            }
+            !gifLoaded || (gifLoading && gifResults.isEmpty()) -> {
+                col.addView(hint("Loading GIFs…"))
+                if (!gifLoading) loadGifs(reset = true)
+            }
+            gifResults.isEmpty() -> col.addView(hint("No GIFs found. Try another search."))
+            else -> {
+                gifResults.chunked(2).forEach { pair ->
+                    val row = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+                    for (g in pair) {
+                        val iv = ImageView(ctx).apply {
+                            scaleType = ImageView.ScaleType.CENTER_CROP
+                            background = rounded(theme.key, dp(6))
+                            clipToOutline = true
+                            contentDescription = g.title
+                            tag = g.previewUrl
+                            setOnClickListener {
+                                s.feedback(null)
+                                s.insertGif(g)
+                            }
+                        }
+                        GifClient.loadPreview(g.previewUrl) { d ->
+                            if (d != null && iv.tag == g.previewUrl) {
+                                iv.setImageDrawable(d)
+                                if (Build.VERSION.SDK_INT >= 28 && d is AnimatedImageDrawable) d.start()
+                            }
+                        }
+                        val p = lp(0, dp(104), 1f)
+                        p.setMargins(dp(3), dp(3), dp(3), dp(3))
+                        row.addView(iv, p)
+                    }
+                    if (pair.size == 1) row.addView(View(ctx), lp(0, dp(104), 1f))
+                    col.addView(row, lp(match, wrap))
+                }
+                if (gifHasMore) {
+                    col.addView(TextView(ctx).apply {
+                        text = if (gifLoading) "Loading…" else "Load more"
+                        setTextColor(accent)
+                        textSize = 14f
+                        setTypeface(null, Typeface.BOLD)
+                        gravity = Gravity.CENTER
+                        setPadding(0, dp(10), 0, dp(10))
+                        setOnClickListener { loadGifs(reset = false) }
+                    })
+                }
+            }
+        }
+        col.addView(TextView(ctx).apply {
+            text = "Powered by ${gifBrand()}"
+            setTextColor(theme.sub)
+            textSize = 11f
+            gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(6))
+        })
+        scroll.addView(col)
         keyArea.addView(scroll, lp(match, 3 * (kh + 2 * gap)))
         panelBottom()
     }

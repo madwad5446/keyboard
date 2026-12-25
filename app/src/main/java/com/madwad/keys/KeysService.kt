@@ -29,6 +29,7 @@ import android.widget.Toast
 
 enum class Shift { OFF, ON, CAPS }
 enum class Field { TEXT, EMAIL, URL }
+enum class SearchTarget { EMOJI, GIF }
 
 object ST {
     const val WORD = 0
@@ -51,6 +52,9 @@ class KeysService : InputMethodService() {
     var field = Field.TEXT
     var selecting = false
     var listening = false
+    /** While searching emoji or GIFs, letters typed go into [searchQuery], not the app. */
+    var searchTarget: SearchTarget? = null
+    val searchQuery = StringBuilder()
 
     private var lastShiftTap = 0L
     private var lastSpaceTime = 0L
@@ -144,6 +148,7 @@ class KeysService : InputMethodService() {
         swipeAllowed = isText && !password
         autoSpaceAllowed = isText && !password && field == Field.TEXT
 
+        searchTarget = null
         if (!restarting) {
             shift = Shift.OFF
             undo = null
@@ -443,6 +448,7 @@ class KeysService : InputMethodService() {
 
     fun onKey(k: K) {
         val u = ui ?: return
+        if (searchTarget != null && searchKey(k)) return
         if (k.kind != Kind.DEL) {
             lastWasDelete = false
             if (k.kind != Kind.SHIFT) lastSwipe = null
@@ -504,6 +510,11 @@ class KeysService : InputMethodService() {
     }
 
     fun typeText(t: String) {
+        if (searchTarget != null) {
+            searchQuery.append(t)
+            ui?.onSearchChanged()
+            return
+        }
         if (t.length == 1 && t[0] in ".,!?;:") {
             onSeparator(t)
             return
@@ -666,6 +677,11 @@ class KeysService : InputMethodService() {
     }
 
     fun enterLabel(): String {
+        when (searchTarget) {
+            SearchTarget.GIF -> return "🔍"
+            SearchTarget.EMOJI -> return "Done"
+            null -> {}
+        }
         val opts = currentInputEditorInfo?.imeOptions ?: return "⏎"
         if ((opts and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return "⏎"
         return when (opts and EditorInfo.IME_MASK_ACTION) {
@@ -1013,6 +1029,98 @@ class KeysService : InputMethodService() {
 
     fun showImePicker() {
         getSystemService(InputMethodManager::class.java)?.showInputMethodPicker()
+    }
+
+    // ---------- emoji / GIF search ----------
+
+    fun startSearch(t: SearchTarget) {
+        searchTarget = t
+        searchQuery.clear()
+        shift = Shift.OFF
+        ui?.let {
+            it.mode = Mode.LETTERS
+            it.build()
+        }
+    }
+
+    /** Leaves search typing; for GIFs, [submit] runs the search and shows the results. */
+    fun endSearch(submit: Boolean) {
+        val t = searchTarget ?: return
+        searchTarget = null
+        val q = searchQuery.toString().trim()
+        val u = ui ?: return
+        if (t == SearchTarget.GIF) {
+            u.mode = Mode.GIF
+            if (submit) u.setGifQuery(q)
+        } else {
+            u.mode = Mode.EMOJI
+        }
+        u.build()
+    }
+
+    /** Handles a key while the search bar is open. Returns false to let it work normally. */
+    private fun searchKey(k: K): Boolean {
+        when (k.kind) {
+            Kind.CHAR -> {
+                val t = if (shift != Shift.OFF && k.code.length == 1 && k.code[0].isLetter()) k.code.uppercase() else k.code
+                searchQuery.append(t)
+                if (shift == Shift.ON) {
+                    shift = Shift.OFF
+                    ui?.updateShift()
+                }
+            }
+            Kind.SPACE -> searchQuery.append(' ')
+            Kind.DEL -> if (searchQuery.isNotEmpty()) searchQuery.setLength(searchQuery.length - 1)
+            Kind.ENTER -> {
+                endSearch(searchTarget == SearchTarget.GIF)
+                return true
+            }
+            Kind.EMOJI -> {
+                searchTarget = null
+                ui?.switchMode(Mode.EMOJI)
+                ui?.build()
+                return true
+            }
+            else -> return false
+        }
+        ui?.onSearchChanged()
+        return true
+    }
+
+    /**
+     * Sends a GIF into the app you're typing in. Apps that accept keyboard images
+     * (Messages, WhatsApp, etc.) get the animated GIF; others get its web link.
+     */
+    fun insertGif(g: Gif) {
+        val ei = currentInputEditorInfo
+        val ic = currentInputConnection ?: return
+        val accepts = (ei?.contentMimeTypes ?: emptyArray()).any { ClipDescription.compareMimeTypes("image/gif", it) }
+        if (!accepts) {
+            ic.commitText(g.fullUrl, 1)
+            Toast.makeText(this, "This app doesn't take GIFs from keyboards, so the GIF link was added", Toast.LENGTH_LONG).show()
+            return
+        }
+        Toast.makeText(this, "Adding GIF…", Toast.LENGTH_SHORT).show()
+        val safe = g.id.replace(Regex("[^A-Za-z0-9_-]"), "").take(60).ifEmpty { "gif" }
+        val file = java.io.File(java.io.File(cacheDir, "gifs"), "$safe.gif")
+        GifClient.download(g.fullUrl, file) { f ->
+            val conn = currentInputConnection
+            if (f == null || conn == null) {
+                Toast.makeText(this, "Couldn't download that GIF", Toast.LENGTH_SHORT).show()
+                return@download
+            }
+            val uri = android.net.Uri.parse("content://com.madwad.keys.gifs/${f.name}")
+            val info = android.view.inputmethod.InputContentInfo(
+                uri, ClipDescription(g.title.ifEmpty { "GIF" }, arrayOf("image/gif")), android.net.Uri.parse(g.fullUrl)
+            )
+            val sent = conn.commitContent(info, InputConnection.INPUT_CONTENT_GRANT_READ_URI_PERMISSION, null)
+            if (!sent) {
+                conn.commitText(g.fullUrl, 1)
+                Toast.makeText(this, "The app refused the GIF, so its link was added", Toast.LENGTH_SHORT).show()
+            }
+        }
+        // Keep the GIF folder small.
+        java.io.File(cacheDir, "gifs").listFiles()?.sortedBy { it.lastModified() }?.dropLast(20)?.forEach { it.delete() }
     }
 
     /** Current clipboard text, or null. */
