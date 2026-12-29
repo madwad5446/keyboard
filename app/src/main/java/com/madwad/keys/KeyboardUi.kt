@@ -251,6 +251,19 @@ class KeyboardUi(private val s: KeysService) {
         stripContent.orientation = LinearLayout.HORIZONTAL
         stripContent.gravity = Gravity.CENTER_VERTICAL
         strip.addView(stripContent, lp(0, match, 1f))
+        // Always-there paste button: tap to paste, long-press for clipboard history.
+        strip.addView(iconBtn("📋", 18f) {
+            s.feedback(null)
+            s.pasteClipboard()
+        }.apply {
+            contentDescription = "Paste"
+            setOnLongClickListener {
+                s.feedback(null)
+                s.captureClip()
+                switchMode(Mode.CLIP)
+                true
+            }
+        }, lp(dp(44), match))
         val mic = iconBtn("🎤", 18f) {
             s.feedback(null)
             s.toggleVoice()

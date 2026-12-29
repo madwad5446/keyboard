@@ -1139,6 +1139,23 @@ class KeysService : InputMethodService() {
         scheduleRefresh()
     }
 
+    /** Pastes whatever is on the clipboard right now. */
+    fun pasteClipboard() {
+        val ic = currentInputConnection ?: return
+        val t = clipboardText()
+        if (t.isNullOrEmpty()) {
+            // Not plain text (or empty): let the app paste it itself (images, rich text).
+            if (!ic.performContextMenuAction(android.R.id.paste)) {
+                Toast.makeText(this, "Nothing to paste", Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        pasteText(t)
+        undo = null
+        lastSwipe = null
+        autoDotChain = 0
+    }
+
     fun insertSignature(text: String) {
         val ic = currentInputConnection ?: return
         val b = textBefore(1)
