@@ -337,7 +337,6 @@ class KeyboardUi(private val s: KeysService) {
         val items: List<Pair<String, () -> Unit>> = listOf(
             "😊" to { switchMode(Mode.EMOJI) },
             "✍" to { switchMode(Mode.SIGS) },
-            "📋" to { s.captureClip(); switchMode(Mode.CLIP) },
             "✎" to { switchMode(Mode.CURSOR) },
             "123" to { switchMode(Mode.NUMPAD) },
             "✋" to {
